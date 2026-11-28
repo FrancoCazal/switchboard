@@ -10,11 +10,16 @@ triage through it, and `check -online` has run against the real providers.
   configured models were listed. Groq had retired `llama-3.3-70b-versatile` for free and
   developer accounts on August 16, 2026; the example now uses `openai/gpt-oss-20b` in its place,
   with Groq's token limits per minute and per day.
+- **First requests through the real providers,** the same day, from Docker: `fast` answered
+  from Cerebras (865 ms), `smart` from Groq (732 ms) and `private` from Mistral Large 4 on NVIDIA
+  (16.8 s, 512 tokens out for a five-word reply). The first Docker run also showed that the
+  image listened on `127.0.0.1`, out of the published port's reach; it now listens on `0.0.0.0`.
 
 ## To check
 
-- **Real traffic.** A day of mailroom traffic through Cerebras, Groq, Gemini and NVIDIA with
-  real keys, comparing the configured limits with the 429s that actually arrive.
+- **A day of real traffic.** mailroom's evaluation and a day of its mail through `private`,
+  comparing the configured limits with the 429s that actually arrive, and counting how often
+  NVIDIA's latency hands a request over to the next route.
 - **The free tiers' real limits.** The example's figures are published ones; the usage log will
   show the real ones.
 
