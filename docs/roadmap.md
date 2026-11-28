@@ -2,13 +2,19 @@
 
 0.1 routes requests across free OpenAI-compatible providers by fit, limits and a fixed order,
 with fallback until the first byte. It has run against stand-ins, including mailroom's own
-triage through it; real providers are next.
+triage through it, and `check -online` has run against the real providers.
+
+## Done
+
+- **`check -online` against the real providers,** November 28, 2026: six of the seven
+  configured models were listed. Groq had retired `llama-3.3-70b-versatile` for free and
+  developer accounts on August 16, 2026; the example now uses `openai/gpt-oss-20b` in its place,
+  with Groq's token limits per minute and per day.
 
 ## To check
 
-- **Real providers.** Run `check -online` and a day of mailroom traffic through Cerebras, Groq,
-  Gemini and NVIDIA with real keys, and compare the configured limits with the 429s that
-  actually arrive.
+- **Real traffic.** A day of mailroom traffic through Cerebras, Groq, Gemini and NVIDIA with
+  real keys, comparing the configured limits with the 429s that actually arrive.
 - **The free tiers' real limits.** The example's figures are published ones; the usage log will
   show the real ones.
 

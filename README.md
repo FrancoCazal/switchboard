@@ -8,8 +8,9 @@ answers 429, fails, or stays silent, the next one answers instead.
 One Go binary, no dependencies outside the standard library.
 
 > **Status: 0.1.** The tests run it against stand-in providers, and mailroom's triage has run
-> through it end to end, with a 429 from the first route and the answer from the second. It has
-> not yet carried traffic to the real Cerebras, Groq, Gemini and NVIDIA APIs. See
+> through it end to end, with a 429 from the first route and the answer from the second.
+> `check -online` has asked the real Cerebras, Groq, Gemini and NVIDIA APIs for their models and
+> caught one Groq had retired; real traffic to them is next. See
 > [What is not done](#what-is-not-done).
 
 ## Why
@@ -111,7 +112,8 @@ no route answers; keys; and the metrics. Mutating each of those rules makes a te
 
 ## What is not done
 
-- **Real providers.** Everything above ran against stand-ins; real keys are next.
+- **Real traffic.** The real providers have answered `check -online`; requests through them are
+  next.
 - **Quality per task.** 0.1 orders routes by hand. Scores from evaluations come in 0.2, with
   catalog sync and JSON output adapted to each route.
 - **One instance.** Limits live in one process and its log.

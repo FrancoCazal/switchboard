@@ -31,8 +31,8 @@
       "base_url": "https://api.groq.com/openai/v1",
       "api_key_env": "GROQ_API_KEY",
       "models": {
-        "llama-3.3-70b-versatile": { "rpm": 30, "rpd": 1000, "context": 131072, "tools": true },
-        "openai/gpt-oss-120b": { "rpm": 30, "rpd": 1000, "context": 131072, "tools": true }
+        "openai/gpt-oss-20b": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000, "context": 131072, "tools": true },
+        "openai/gpt-oss-120b": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000, "context": 131072, "tools": true }
       }
     },
     "nvidia": {
@@ -48,7 +48,7 @@
     "fast": {
       "candidates": [
         "cerebras/qwen-3.8-27b",
-        "groq/llama-3.3-70b-versatile",
+        "groq/openai/gpt-oss-20b",
         "gemini/gemini-3.8-flash",
         "nvidia/z-ai/glm-5.3-flash"
       ]

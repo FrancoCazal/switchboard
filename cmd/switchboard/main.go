@@ -196,8 +196,11 @@ func check(args []string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  %s/%s: %s\n", name, model, state)
 		}
 	}
-	if gone > 0 {
-		return fmt.Errorf("%d configured models are not in their provider's list", gone)
+	if gone == 1 {
+		return errors.New("1 configured model is not in its provider's list")
+	}
+	if gone > 1 {
+		return fmt.Errorf("%d configured models are not in their providers' lists", gone)
 	}
 	return nil
 }
