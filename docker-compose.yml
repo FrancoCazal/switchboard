@@ -4,8 +4,9 @@ services:
     # Provider keys: CEREBRAS_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY.
     env_file: .env
     volumes:
-      # In the container, listen on 0.0.0.0:4350, keep usage in /data, and list
-      # at least one client: switchboard refuses anonymous callers off loopback.
+      # The image listens on 0.0.0.0:4350 and keeps usage in /data, whatever the
+      # file says. List at least one client: switchboard refuses anonymous
+      # callers off loopback.
       - ./switchboard.json:/etc/switchboard/switchboard.json:ro
       - usage:/data
     ports:

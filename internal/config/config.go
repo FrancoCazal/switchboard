@@ -167,6 +167,14 @@ func Parse(raw []byte, getenv func(string) string, requireKeys bool) (*Config, e
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("reading the configuration: %w", err)
 	}
+	// The container image sets these, so one file works locally and in Docker:
+	// inside a container, 127.0.0.1 is out of reach of the published port.
+	if listen := getenv("SWITCHBOARD_LISTEN"); listen != "" {
+		cfg.Listen = listen
+	}
+	if dir := getenv("SWITCHBOARD_USAGE_DIR"); dir != "" {
+		cfg.UsageDir = dir
+	}
 	defaults(&cfg)
 
 	var problems Problems

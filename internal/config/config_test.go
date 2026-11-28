@@ -97,3 +97,36 @@ func TestRoutesKeepSlashesAndColonsInTheModel(t *testing.T) {
 		t.Fatal("a model without its provider is not a route")
 	}
 }
+
+func TestTheContainerSetsWhereItListens(t *testing.T) {
+	keys := map[string]string{"NVIDIA_API_KEY": "n", "GEMINI_API_KEY": "g"}
+	inContainer := map[string]string{"SWITCHBOARD_LISTEN": "0.0.0.0:4350", "SWITCHBOARD_USAGE_DIR": "/data"}
+	for k, v := range keys {
+		inContainer[k] = v
+	}
+
+	// The file says 127.0.0.1 and has no clients: off loopback, that is refused.
+	_, err := Parse([]byte(valid), env(inContainer), true)
+	if err == nil || !strings.Contains(err.Error(), "clients: none configured") {
+		t.Fatalf("anonymous callers on 0.0.0.0 should be refused, got %v", err)
+	}
+
+	withClient := strings.Replace(valid, `"listen": "127.0.0.1:4350",`,
+		`"listen": "127.0.0.1:4350", "usage_dir": "here", "clients": [{"name": "a", "key_sha256": "`+strings.Repeat("0", 64)+`"}],`, 1)
+	cfg, err := Parse([]byte(withClient), env(inContainer), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "0.0.0.0:4350" || cfg.UsageDir != "/data" {
+		t.Fatalf("the environment should win over the file: listen %q, usage_dir %q", cfg.Listen, cfg.UsageDir)
+	}
+
+	// Outside a container, the file decides.
+	cfg, err = Parse([]byte(withClient), env(keys), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != "127.0.0.1:4350" || cfg.UsageDir != "here" {
+		t.Fatalf("without the variables the file should decide: listen %q, usage_dir %q", cfg.Listen, cfg.UsageDir)
+	}
+}

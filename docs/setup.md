@@ -44,8 +44,8 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 
 | Setting | Where | Default | What it is |
 |---|---|---|---|
-| `listen` | top | `127.0.0.1:4350` | Address to listen on |
-| `usage_dir` | top | `data` | Folder for the daily usage files |
+| `listen` | top | `127.0.0.1:4350` | Address to listen on; `SWITCHBOARD_LISTEN` overrides it |
+| `usage_dir` | top | `data` | Folder for the daily usage files; `SWITCHBOARD_USAGE_DIR` overrides it |
 | `default_profile` | top | | The profile for an empty `model` or `auto` |
 | `first_byte_timeout_seconds` | top | `30` | Wait for a route's first byte; during a stream, the longest silence |
 | `request_timeout_seconds` | top | `120` | A whole non-streamed answer |
@@ -99,14 +99,19 @@ It prints the key once, and the entry for `clients`. Clients send it as
 
 ## Docker
 
-In `switchboard.json` for the container: `"listen": "0.0.0.0:4350"`, `"usage_dir": "/data"`, and
-at least one client. Then:
+The image sets `SWITCHBOARD_LISTEN=0.0.0.0:4350` and `SWITCHBOARD_USAGE_DIR=/data`, which take
+precedence over the file: inside a container, `127.0.0.1` cannot be reached through the
+published port. The same `switchboard.json` works locally and in Docker, with one addition: at
+least one client, because off loopback switchboard refuses anonymous callers.
 
 ```bash
-docker compose up --build
+docker compose run --rm switchboard key mailroom   # put the entry in "clients"
+docker compose up -d --build
+docker compose run --rm switchboard usage -since today
 ```
 
-The port is published on `127.0.0.1` only.
+The port is published on `127.0.0.1` only. The usage log lives in the `usage` volume, so it
+survives rebuilds.
 
 ## Using it
 
@@ -134,3 +139,5 @@ Docker container, the host is `host.docker.internal` instead of `127.0.0.1`.
 | `503 no_route_answered` | Every route failed | The `attempts` in the error say what each answered |
 | A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
 | `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |
+| From Docker, "the response ended prematurely" or a reset connection, and `usage` shows no attempts | switchboard listens on `127.0.0.1` inside the container, out of the published port's reach; images built before the `SWITCHBOARD_LISTEN` default did | `git pull` and `docker compose up -d --build` |
+| The container exits at start with `clients: none configured` | It listens on `0.0.0.0` without client keys | `docker compose run --rm switchboard key <name>` and add the entry |
