@@ -1,0 +1,136 @@
+# Setup
+
+From keys to the first routed request, then Docker and pointing mailroom at it.
+
+## 1. Keys
+
+Get a key from each provider you want in the pool. All four below have a free tier and speak
+OpenAI's API; leave out any you do not want.
+
+| Provider | Where | Environment variable | Base URL | May train on requests? |
+|---|---|---|---|---|
+| Cerebras | cloud.cerebras.ai | `CEREBRAS_API_KEY` | `https://api.cerebras.ai/v1` | No |
+| Gemini | aistudio.google.com | `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai` | Yes, on the free tier outside the EU, UK and EEA |
+| Groq | console.groq.com | `GROQ_API_KEY` | `https://api.groq.com/openai/v1` | No |
+| NVIDIA | build.nvidia.com | `NVIDIA_API_KEY` | `https://integrate.api.nvidia.com/v1` | No |
+
+The last column is from [OpenRouter's comparison of free LLM APIs](https://openrouter.ai/blog/tutorials/free-llm-apis-compared/),
+updated September 2026; check each provider's terms for your account. OpenRouter itself
+(`https://openrouter.ai/api/v1`, models ending in `:free`) works the same way. Free tiers have no
+service guarantee, and several are for development, not for serving other people.
+
+## 2. Configure
+
+```bash
+cp switchboard.example.json switchboard.json
+cp .env.example .env        # fill in the keys
+```
+
+The example has three profiles: `fast`, `smart`, and `private`, which never uses a provider that
+may train on the data. Its limits are the published free-tier figures as of November 2026;
+**check your own** in each provider's console, and set them per model:
+
+```json
+"providers": {
+  "nvidia": {
+    "base_url": "https://integrate.api.nvidia.com/v1",
+    "api_key_env": "NVIDIA_API_KEY",
+    "models": {
+      "mistralai/mistral-large-4-1t-a52b": { "rpm": 40, "context": 128000 }
+    }
+  }
+}
+```
+
+| Setting | Where | Default | What it is |
+|---|---|---|---|
+| `listen` | top | `127.0.0.1:4350` | Address to listen on |
+| `usage_dir` | top | `data` | Folder for the daily usage files |
+| `default_profile` | top | | The profile for an empty `model` or `auto` |
+| `first_byte_timeout_seconds` | top | `30` | Wait for a route's first byte; during a stream, the longest silence |
+| `request_timeout_seconds` | top | `120` | A whole non-streamed answer |
+| `breaker_failures`, `breaker_cooldown_seconds` | top | `3`, `60` | Consecutive failures that take a route out, and for how long |
+| `rate_limit_cooldown_seconds` | top | `60` | Pause after a 429 without `Retry-After` |
+| `clients` | top | none | Keys allowed to call, by SHA-256; none means local callers only |
+| `base_url`, `api_key_env` | provider | | Where it is, and the variable with its key |
+| `trains_on_data` | provider | `false` | Private routes skip it |
+| `day_resets_in` | provider | `UTC` | The zone its daily limits reset in; Gemini's is `America/Los_Angeles` |
+| `stream_usage` | provider | `false` | Ask for token usage at the end of streams |
+| `rpm`, `rpd`, `tpm`, `tpd` | model | `0` | Requests and tokens per minute and per day; `0` is not tracked |
+| `context` | model | `0` | Tokens the model takes; `0` is not checked |
+| `tools`, `json_schema`, `vision` | model | `false` | What the model takes; requests that need it skip models without it |
+| `candidates`, `private` | profile | | Routes as `provider/model`, best first; never a provider that trains |
+
+Then check it, and ask each provider whether it still has the models you listed:
+
+```bash
+go build -o switchboard ./cmd/switchboard
+set -a; . ./.env; set +a
+./switchboard check -online
+```
+
+A model a provider dropped shows as `NOT LISTED`, before it fails a request.
+
+## 3. Run
+
+```bash
+./switchboard serve
+```
+
+```bash
+curl -s http://127.0.0.1:4350/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"fast","messages":[{"role":"user","content":"Say hi"}]}' -D - | grep -i x-switchboard
+```
+
+`X-Switchboard-Route` says which route answered and `X-Switchboard-Attempts` how many it took.
+`./switchboard usage -since today` sums the day per route.
+
+## Keys for clients
+
+On loopback with no `clients`, local callers need no key. To let anything else call, or in
+Docker:
+
+```bash
+./switchboard key mailroom
+```
+
+It prints the key once, and the entry for `clients`. Clients send it as
+`Authorization: Bearer sb_...`.
+
+## Docker
+
+In `switchboard.json` for the container: `"listen": "0.0.0.0:4350"`, `"usage_dir": "/data"`, and
+at least one client. Then:
+
+```bash
+docker compose up --build
+```
+
+The port is published on `127.0.0.1` only.
+
+## Using it
+
+Any OpenAI-compatible client works with the base URL `http://127.0.0.1:4350/v1`, a profile or a
+`provider/model` as the model, and the client key. For mailroom, in its `.env`:
+
+```
+MODEL_BASE_URL=http://127.0.0.1:4350/v1
+MODEL_API_KEY=sb_...
+MODEL_NAME=private
+MODEL_JSON_SCHEMA=false
+```
+
+`private` keeps the text of emails away from providers that may train on it. From mailroom's
+Docker container, the host is `host.docker.internal` instead of `127.0.0.1`.
+
+## When something goes wrong
+
+| What you see | Why | What to do |
+|---|---|---|
+| `the environment variable X is not set` at start | A provider's key is missing | Set it, or remove the provider |
+| `clients: none configured, so anyone could call` | Listening off loopback without keys | `switchboard key <name>` and add the entry |
+| `400 no_capable_route` | No route in the profile can take the request | The error says what it needs: tools, a JSON schema, images, privacy or context |
+| `429 quota_exhausted` with `Retry-After` | Every route is at its limits | Wait, add routes, or check the limits against your accounts |
+| `503 no_route_answered` | Every route failed | The `attempts` in the error say what each answered |
+| A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
+| `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |

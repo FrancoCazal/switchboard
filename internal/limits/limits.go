@@ -1,0 +1,274 @@
+// Package limits keeps, for every route, what its provider still allows: the
+// requests and tokens of the last minute and of the provider's day, a pause a
+// 429 asked for, and a breaker that takes a failing route out for a while.
+package limits
+
+import (
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Limits are a model's quotas; zero means not tracked.
+type Limits struct {
+	RPM, RPD, TPM, TPD int
+}
+
+// Breaker takes a route out after Failures consecutive failures, for Cooldown.
+type Breaker struct {
+	Failures int
+	Cooldown time.Duration
+}
+
+type stamp struct {
+	at     time.Time
+	tokens int
+}
+
+type route struct {
+	limits Limits
+	loc    *time.Location
+
+	reqs   []time.Time // requests of the last minute, oldest first
+	toks   []stamp     // tokens of the last minute, oldest first
+	day    string      // the provider's current day
+	dayReq int
+	dayTok int
+
+	pausedUntil time.Time // after a 429
+	failures    int       // consecutive
+	openUntil   time.Time // breaker
+}
+
+// Tracker holds every route's state. It is safe for concurrent use.
+type Tracker struct {
+	mu      sync.Mutex
+	now     func() time.Time
+	breaker Breaker
+	routes  map[string]*route
+}
+
+// New makes a tracker; now is the clock, replaceable in tests.
+func New(now func() time.Time, breaker Breaker) *Tracker {
+	if now == nil {
+		now = time.Now
+	}
+	return &Tracker{now: now, breaker: breaker, routes: map[string]*route{}}
+}
+
+// Register adds a route with its limits and the zone its day resets in.
+func (t *Tracker) Register(name string, limits Limits, loc *time.Location) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if loc == nil {
+		loc = time.UTC
+	}
+	t.routes[name] = &route{limits: limits, loc: loc}
+}
+
+// Refusal says why a route cannot take a request now, and when it can.
+type Refusal struct {
+	Reason  string    // rpm, rpd, tpm, tpd, rate_limited, breaker_open
+	RetryAt time.Time // the earliest time it may work again
+}
+
+func (r *Refusal) Error() string {
+	return fmt.Sprintf("%s until %s", r.Reason, r.RetryAt.UTC().Format(time.RFC3339))
+}
+
+// Quota reasons are the provider's limits; the others are failures.
+func (r *Refusal) Quota() bool {
+	switch r.Reason {
+	case "rpm", "rpd", "tpm", "tpd", "rate_limited":
+		return true
+	}
+	return false
+}
+
+func (rt *route) roll(now time.Time) {
+	cut := now.Add(-time.Minute)
+	i := 0
+	for i < len(rt.reqs) && !rt.reqs[i].After(cut) {
+		i++
+	}
+	rt.reqs = rt.reqs[i:]
+	j := 0
+	for j < len(rt.toks) && !rt.toks[j].at.After(cut) {
+		j++
+	}
+	rt.toks = rt.toks[j:]
+	if day := now.In(rt.loc).Format(time.DateOnly); day != rt.day {
+		rt.day, rt.dayReq, rt.dayTok = day, 0, 0
+	}
+}
+
+func (rt *route) minuteTokens() int {
+	n := 0
+	for _, s := range rt.toks {
+		n += s.tokens
+	}
+	return n
+}
+
+func nextDay(now time.Time, loc *time.Location) time.Time {
+	local := now.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
+}
+
+// check finds why a route cannot take a request, or nil.
+func (rt *route) check(now time.Time) *Refusal {
+	rt.roll(now)
+	if now.Before(rt.openUntil) {
+		return &Refusal{Reason: "breaker_open", RetryAt: rt.openUntil}
+	}
+	if now.Before(rt.pausedUntil) {
+		return &Refusal{Reason: "rate_limited", RetryAt: rt.pausedUntil}
+	}
+	l := rt.limits
+	if l.RPD > 0 && rt.dayReq >= l.RPD {
+		return &Refusal{Reason: "rpd", RetryAt: nextDay(now, rt.loc)}
+	}
+	if l.TPD > 0 && rt.dayTok >= l.TPD {
+		return &Refusal{Reason: "tpd", RetryAt: nextDay(now, rt.loc)}
+	}
+	if l.RPM > 0 && len(rt.reqs) >= l.RPM {
+		return &Refusal{Reason: "rpm", RetryAt: rt.reqs[len(rt.reqs)-l.RPM].Add(time.Minute)}
+	}
+	if l.TPM > 0 && rt.minuteTokens() >= l.TPM {
+		return &Refusal{Reason: "tpm", RetryAt: rt.toks[0].at.Add(time.Minute)}
+	}
+	return nil
+}
+
+// Take counts a request against a route if its limits allow one now. Check
+// and count happen together, so two requests cannot both take the last slot.
+func (t *Tracker) Take(name string) *Refusal {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return &Refusal{Reason: "unknown_route", RetryAt: t.now()}
+	}
+	now := t.now()
+	if refusal := rt.check(now); refusal != nil {
+		return refusal
+	}
+	rt.reqs = append(rt.reqs, now)
+	rt.dayReq++
+	return nil
+}
+
+// Peek reports what Take would answer, without counting anything.
+func (t *Tracker) Peek(name string) *Refusal {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return &Refusal{Reason: "unknown_route", RetryAt: t.now()}
+	}
+	return rt.check(t.now())
+}
+
+// Tokens adds the tokens an answer used, once known.
+func (t *Tracker) Tokens(name string, n int) {
+	if n <= 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return
+	}
+	now := t.now()
+	rt.roll(now)
+	rt.toks = append(rt.toks, stamp{at: now, tokens: n})
+	rt.dayTok += n
+}
+
+// Pause keeps a route out until a time, as a 429's Retry-After asks.
+func (t *Tracker) Pause(name string, until time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if rt, ok := t.routes[name]; ok && until.After(rt.pausedUntil) {
+		rt.pausedUntil = until
+	}
+}
+
+// Failure counts a failed attempt; enough in a row open the breaker.
+func (t *Tracker) Failure(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return
+	}
+	rt.failures++
+	if t.breaker.Failures > 0 && rt.failures >= t.breaker.Failures {
+		rt.openUntil = t.now().Add(t.breaker.Cooldown)
+	}
+}
+
+// Success closes the breaker and resets the count of failures.
+func (t *Tracker) Success(name string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if rt, ok := t.routes[name]; ok {
+		rt.failures = 0
+		rt.openUntil = time.Time{}
+	}
+}
+
+// Seed counts a past request, read back from the usage log at startup, so a
+// restart does not hand out the day's quota twice.
+func (t *Tracker) Seed(name string, at time.Time, tokens int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return
+	}
+	now := t.now()
+	rt.roll(now)
+	if at.In(rt.loc).Format(time.DateOnly) == rt.day {
+		rt.dayReq++
+		rt.dayTok += tokens
+	}
+	if at.After(now.Add(-time.Minute)) {
+		rt.reqs = append(rt.reqs, at)
+		sort.Slice(rt.reqs, func(i, j int) bool { return rt.reqs[i].Before(rt.reqs[j]) })
+		if tokens > 0 {
+			rt.toks = append(rt.toks, stamp{at: at, tokens: tokens})
+			sort.Slice(rt.toks, func(i, j int) bool { return rt.toks[i].at.Before(rt.toks[j].at) })
+		}
+	}
+}
+
+// Status is a route's use against its limits, for metrics and `check`.
+type Status struct {
+	Route                string
+	Limits               Limits
+	MinuteReq, MinuteTok int
+	DayReq, DayTok       int
+	Refusal              *Refusal
+}
+
+// Snapshot returns every route's status, sorted by name.
+func (t *Tracker) Snapshot() []Status {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	out := make([]Status, 0, len(t.routes))
+	for name, rt := range t.routes {
+		refusal := rt.check(now)
+		out = append(out, Status{
+			Route: name, Limits: rt.limits,
+			MinuteReq: len(rt.reqs), MinuteTok: rt.minuteTokens(),
+			DayReq: rt.dayReq, DayTok: rt.dayTok,
+			Refusal: refusal,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Route < out[j].Route })
+	return out
+}

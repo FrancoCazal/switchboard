@@ -1,0 +1,99 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+const valid = `{
+  "listen": "127.0.0.1:4350",
+  "default_profile": "fast",
+  "providers": {
+    "nvidia": {
+      "base_url": "https://integrate.api.nvidia.com/v1/",
+      "api_key_env": "NVIDIA_API_KEY",
+      "models": {"mistralai/mistral-large-4-1t-a52b": {"rpm": 40}}
+    },
+    "gemini": {
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_key_env": "GEMINI_API_KEY",
+      "trains_on_data": true,
+      "day_resets_in": "America/Los_Angeles",
+      "models": {"gemini-3.8-flash": {"rpd": 250}}
+    }
+  },
+  "profiles": {
+    "fast": {"candidates": ["gemini/gemini-3.8-flash", "nvidia/mistralai/mistral-large-4-1t-a52b"]}
+  }
+}`
+
+func TestAValidFileLoadsWithItsDefaults(t *testing.T) {
+	cfg, err := Parse([]byte(valid), env(map[string]string{"NVIDIA_API_KEY": "n", "GEMINI_API_KEY": "g"}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers["nvidia"].BaseURL != "https://integrate.api.nvidia.com/v1" {
+		t.Fatalf("the trailing slash goes: %q", cfg.Providers["nvidia"].BaseURL)
+	}
+	if cfg.Providers["gemini"].Location.String() != "America/Los_Angeles" || cfg.Providers["nvidia"].Location.String() != "UTC" {
+		t.Fatal("time zones")
+	}
+	routes := cfg.Profiles["fast"].Routes
+	if len(routes) != 2 || routes[1].Model != "mistralai/mistral-large-4-1t-a52b" || routes[1].Provider != "nvidia" {
+		t.Fatalf("routes: %+v", routes)
+	}
+	if cfg.FirstByteTimeoutSeconds != 30 || cfg.BreakerFailures != 3 || cfg.UsageDir != "data" {
+		t.Fatalf("defaults: %+v", cfg)
+	}
+}
+
+func TestEveryProblemIsReportedTogether(t *testing.T) {
+	broken := strings.NewReplacer(
+		`"fast": {"candidates"`, `"fast": {"private": true, "candidates"`,
+		`"nvidia/mistralai/mistral-large-4-1t-a52b"]`, `"nvidia/llama-3.3-70b-instruct"]`,
+		`"listen": "127.0.0.1:4350"`, `"listen": "0.0.0.0:4350"`,
+	).Replace(valid)
+	_, err := Parse([]byte(broken), env(nil), true)
+	if !IsProblems(err) {
+		t.Fatalf("got %v", err)
+	}
+	text := err.Error()
+	for _, want := range []string{
+		`profiles.fast: "nvidia/llama-3.3-70b-instruct" is not a configured provider/model`,
+		`profiles.fast is private, but "gemini/gemini-3.8-flash" may train on the data`,
+		`the environment variable NVIDIA_API_KEY is not set`,
+		`clients: none configured, so anyone could call`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+}
+
+func TestMissingKeysAreFineForCheck(t *testing.T) {
+	if _, err := Parse([]byte(valid), env(nil), false); err != nil {
+		t.Fatalf("check runs without keys: %v", err)
+	}
+}
+
+func TestUnknownFieldsAreRefused(t *testing.T) {
+	_, err := Parse([]byte(strings.Replace(valid, `"listen"`, `"lisen"`, 1)), env(nil), false)
+	if err == nil || !strings.Contains(err.Error(), "lisen") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRoutesKeepSlashesAndColonsInTheModel(t *testing.T) {
+	cfg := &Config{Providers: map[string]*Provider{"openrouter": {Models: map[string]Model{"meta-llama/llama-3.3-70b-instruct:free": {}}}}}
+	route, ok := cfg.ParseRoute("openrouter/meta-llama/llama-3.3-70b-instruct:free")
+	if !ok || route.Model != "meta-llama/llama-3.3-70b-instruct:free" || route.String() != "openrouter/meta-llama/llama-3.3-70b-instruct:free" {
+		t.Fatalf("got %+v %v", route, ok)
+	}
+	if _, ok := cfg.ParseRoute("meta-llama/llama-3.3-70b-instruct:free"); ok {
+		t.Fatal("a model without its provider is not a route")
+	}
+}

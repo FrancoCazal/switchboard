@@ -1,0 +1,122 @@
+# switchboard
+
+Every call finds a free line. switchboard puts several OpenAI-compatible model providers behind
+one URL and sends each request to the first route that can take it: a model able to do what the
+request asks, at a provider allowed to see the data, with quota left right now. When a route
+answers 429, fails, or stays silent, the next one answers instead.
+
+One Go binary, no dependencies outside the standard library.
+
+> **Status: 0.1.** The tests run it against stand-in providers, and mailroom's triage has run
+> through it end to end, with a 429 from the first route and the answer from the second. It has
+> not yet carried traffic to the real Cerebras, Groq, Gemini and NVIDIA APIs. See
+> [What is not done](#what-is-not-done).
+
+## Why
+
+Free tiers are generous and unreliable. Each has its own requests per minute and per day, its
+own reset time, its own catalog that changes without notice, and some train on what they
+receive. switchboard keeps track of all of that, so a client asks for `fast` or `private` and
+gets an answer from whichever route can give one.
+
+## How it chooses
+
+```
+request ─▶ profile or route ─▶ for each route, in order:
+                                  can its model take it?   tools · JSON schema · images · context · privacy
+                                  do its limits allow it?  per minute · per day · paused · breaker
+                                  send it ─▶ answer, or hand over if nothing came back
+```
+
+- **Profiles** are ordered lists of routes, `provider/model`, best first. A request names a
+  profile, or one route to skip the choice.
+- **Limits** are tracked per route: requests and tokens per minute and per day, in the
+  provider's own day. A 429 pauses the route for its `Retry-After`; repeated failures open a
+  breaker.
+- **Hand-over** happens until the first byte of an answer. A stream that stopped halfway is not
+  restarted elsewhere: the client keeps what it got.
+- **Privacy:** a provider marked `trains_on_data` never gets a request from a private profile,
+  or one sent with `X-Switchboard-Private: true`.
+
+Every answer says which route gave it, in `X-Switchboard-Route`. When none could, the error lists
+every route and what happened to it.
+
+## Quick start
+
+```bash
+cp switchboard.example.json switchboard.json   # profiles fast, smart and private
+cp .env.example .env                           # provider keys
+go build -o switchboard ./cmd/switchboard
+set -a; . ./.env; set +a
+./switchboard check -online                    # are the configured models still listed?
+./switchboard serve
+```
+
+```bash
+curl -s http://127.0.0.1:4350/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"fast","messages":[{"role":"user","content":"Say hi"}]}'
+```
+
+Any OpenAI client works with `base_url` set to `http://127.0.0.1:4350/v1`. For mailroom:
+`MODEL_BASE_URL=http://127.0.0.1:4350/v1` and `MODEL_NAME=private`. Keys, Docker and every setting
+are in [the setup guide](docs/setup.md).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `switchboard serve` | The gateway: `/v1/chat/completions`, `/v1/models`, `/metrics`, `/healthz` |
+| `switchboard check [-online]` | Checks the configuration and prints the profiles; `-online` asks each provider for its current models |
+| `switchboard key <name>` | A new client key, and the hash that goes in the configuration |
+| `switchboard usage [-since 24h\|today\|month]` | Attempts, outcomes, tokens and latency per route, from the usage log |
+
+## Decisions worth knowing
+
+- **Standard library only:** JSON configuration, a JSONL usage log, metrics written by hand
+  ([0001](docs/decisions/0001-standard-library-only.md)).
+- **A usage log, not a database:** a restart reads the last 48 hours back, so the day's quota is
+  not handed out twice ([0002](docs/decisions/0002-a-usage-log-not-a-database.md)).
+- **Hand over only before the first byte,** and for a stream the first byte is the first line,
+  not the headers ([0003](docs/decisions/0003-hand-over-before-the-first-byte.md)).
+- **Routing in layers:** fit, then limits, then the profile's order; quality scores next
+  ([0004](docs/decisions/0004-routing-in-layers.md)).
+- **Which failures hand over:** 429 pauses, 5xx, 401, 403, 404 and silence count toward the
+  breaker, other 4xx go back to the client ([0005](docs/decisions/0005-which-failures-hand-over.md)).
+- **Each provider's day in its own zone,** like Gemini's California midnight
+  ([0006](docs/decisions/0006-the-providers-own-day.md)).
+- **Privacy per provider and route** ([0007](docs/decisions/0007-privacy-belongs-to-the-provider-and-the-route.md)),
+  and **keys stored as hashes** ([0008](docs/decisions/0008-keys-stored-as-hashes.md)).
+
+## Tests
+
+```bash
+go test -race ./...
+```
+
+The gateway tests run switchboard against `httptest` providers. They cover hand-over on 429,
+5xx, 404 and silence; the pause a `Retry-After` asks for; the breaker opening and closing;
+limits per minute and per day, with a day that resets in California; a restart reading the day
+back; streams passed through with their usage counted; a stream that never starts, handed over
+within the first-byte timeout; a stream that breaks halfway, not retried; routes passed over for
+tools, context and privacy; a client error returned as it is; the 429 and 503 a client gets when
+no route answers; keys; and the metrics. Mutating each of those rules makes a test fail.
+
+## Documentation
+
+- [Architecture](docs/architecture.md): components, a request's path, streams, limits, the usage
+  log, endpoints and metrics, with diagrams.
+- [Setup](docs/setup.md): provider keys, every setting, Docker, using it from mailroom, and what
+  to do when something goes wrong.
+- [Decisions](docs/decisions/README.md) and the [roadmap](docs/roadmap.md).
+
+## What is not done
+
+- **Real providers.** Everything above ran against stand-ins; real keys are next.
+- **Quality per task.** 0.1 orders routes by hand. Scores from evaluations come in 0.2, with
+  catalog sync and JSON output adapted to each route.
+- **One instance.** Limits live in one process and its log.
+- **Chat completions only.**
+
+## License
+
+MIT

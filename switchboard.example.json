@@ -1,0 +1,73 @@
+{
+  "listen": "127.0.0.1:4350",
+  "usage_dir": "data",
+  "default_profile": "fast",
+  "first_byte_timeout_seconds": 30,
+  "request_timeout_seconds": 120,
+  "breaker_failures": 3,
+  "breaker_cooldown_seconds": 60,
+  "rate_limit_cooldown_seconds": 60,
+  "clients": [],
+  "providers": {
+    "cerebras": {
+      "base_url": "https://api.cerebras.ai/v1",
+      "api_key_env": "CEREBRAS_API_KEY",
+      "models": {
+        "qwen-3.8-27b": { "rpm": 300, "context": 64000 },
+        "gpt-oss-120b": { "rpm": 5, "tpd": 1000000, "context": 65000 }
+      }
+    },
+    "gemini": {
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_key_env": "GEMINI_API_KEY",
+      "trains_on_data": true,
+      "day_resets_in": "America/Los_Angeles",
+      "stream_usage": true,
+      "models": {
+        "gemini-3.8-flash": { "rpm": 10, "rpd": 250, "context": 1000000, "tools": true, "json_schema": true, "vision": true }
+      }
+    },
+    "groq": {
+      "base_url": "https://api.groq.com/openai/v1",
+      "api_key_env": "GROQ_API_KEY",
+      "models": {
+        "llama-3.3-70b-versatile": { "rpm": 30, "rpd": 1000, "context": 131072, "tools": true },
+        "openai/gpt-oss-120b": { "rpm": 30, "rpd": 1000, "context": 131072, "tools": true }
+      }
+    },
+    "nvidia": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "api_key_env": "NVIDIA_API_KEY",
+      "models": {
+        "mistralai/mistral-large-4-1t-a52b": { "rpm": 40, "context": 128000 },
+        "z-ai/glm-5.3-flash": { "rpm": 40, "context": 128000 }
+      }
+    }
+  },
+  "profiles": {
+    "fast": {
+      "candidates": [
+        "cerebras/qwen-3.8-27b",
+        "groq/llama-3.3-70b-versatile",
+        "gemini/gemini-3.8-flash",
+        "nvidia/z-ai/glm-5.3-flash"
+      ]
+    },
+    "smart": {
+      "candidates": [
+        "groq/openai/gpt-oss-120b",
+        "cerebras/gpt-oss-120b",
+        "gemini/gemini-3.8-flash",
+        "nvidia/mistralai/mistral-large-4-1t-a52b"
+      ]
+    },
+    "private": {
+      "private": true,
+      "candidates": [
+        "nvidia/mistralai/mistral-large-4-1t-a52b",
+        "groq/openai/gpt-oss-120b",
+        "cerebras/qwen-3.8-27b"
+      ]
+    }
+  }
+}
