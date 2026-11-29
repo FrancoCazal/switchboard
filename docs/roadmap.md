@@ -14,12 +14,20 @@ triage through it, and `check -online` has run against the real providers.
   from Cerebras (865 ms), `smart` from Groq (732 ms) and `private` from Mistral Large 4 on NVIDIA
   (16.8 s, 512 tokens out for a five-word reply). The first Docker run also showed that the
   image listened on `127.0.0.1`, out of the published port's reach; it now listens on `0.0.0.0`.
+- **mailroom's evaluation through `private`,** November 29: 30 of 30 emails answered with no
+  errors in 36 s, against 428 s straight to NVIDIA for the last five of an earlier run. Of 35
+  attempts, NVIDIA's four ran into the 30-second first-byte limit and opened its breaker; Groq
+  answered seven and sent one 429; Cerebras answered 23. The scores matched or beat the
+  run straight to Mistral Large 4 (task or not 96.7%, category 96.7% against 90%), but they mix
+  two models, so they say nothing yet about either one alone.
 
 ## To check
 
-- **A day of real traffic.** mailroom's evaluation and a day of its mail through `private`,
-  comparing the configured limits with the 429s that actually arrive, and counting how often
-  NVIDIA's latency hands a request over to the next route.
+- **Each route's own score on mailroom's set.** The same evaluation pinned to one route at a
+  time: the input the 0.2 scores need, and the answer to whether NVIDIA belongs first in
+  `private`.
+- **A day of real mail through `private`,** comparing the configured limits with the 429s that
+  actually arrive.
 - **The free tiers' real limits.** The example's figures are published ones; the usage log will
   show the real ones.
 
@@ -35,6 +43,11 @@ triage through it, and `check -online` has run against the real providers.
   answer, as mailroom does today ([mailroom's note](https://github.com/FrancoCazal/mailroom/blob/main/docs/decisions/0007-the-schema-in-the-prompt.md)).
 - **Limits learned from headers.** Use the rate-limit headers providers send, where they send
   them, to correct the configured figures.
+- **Tokens reserved before sending.** Tokens are counted when an answer arrives, so four
+  requests in flight can overshoot a route's tokens per minute: Groq's one 429 in the
+  evaluation came that way, with 7,716 of its 8,000 counted. An estimate of each request's
+  tokens, reserved when it is sent and settled when it answers, would pass the route over
+  before the provider refuses.
 
 ## 0.3: an experiment
 
