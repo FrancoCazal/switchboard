@@ -12,7 +12,8 @@ One Go binary, no dependencies outside the standard library.
 > Against the real providers, `check -online` caught a model Groq had retired, and mailroom's
 > 30-email evaluation ran through the `private` profile: 30 answers, no errors, 36 seconds.
 > NVIDIA, first in the profile, timed out four times and its breaker opened; Groq took the next
-> requests until it sent a real 429; Cerebras answered the rest. See
+> requests until it sent a real 429; Cerebras answered the rest. Run against each route alone,
+> the same set ranked Cerebras's Qwen first, and `private` now starts there. See
 > [What is not done](#what-is-not-done).
 
 ## Why
@@ -114,8 +115,9 @@ no route answers; keys; and the metrics. Mutating each of those rules makes a te
 
 ## What is not done
 
-- **Quality per route.** The evaluation through `private` mixed two models; each route's own
-  score comes next, and with it the order of the profiles.
+- **Quality per route, computed by switchboard.** `private` is ordered by hand from one
+  evaluation run against each route; in 0.2 switchboard runs the evaluations and orders the
+  profiles itself.
 - **Quality per task.** 0.1 orders routes by hand. Scores from evaluations come in 0.2, with
   catalog sync and JSON output adapted to each route.
 - **One instance.** Limits live in one process and its log.

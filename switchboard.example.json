@@ -64,9 +64,9 @@
     "private": {
       "private": true,
       "candidates": [
+        "cerebras/qwen-3.8-27b",
         "nvidia/mistralai/mistral-large-4-1t-a52b",
-        "groq/openai/gpt-oss-120b",
-        "cerebras/qwen-3.8-27b"
+        "groq/openai/gpt-oss-120b"
       ]
     }
   }

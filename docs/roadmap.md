@@ -20,12 +20,20 @@ triage through it, and `check -online` has run against the real providers.
   answered seven and sent one 429; Cerebras answered 23. The scores matched or beat the
   run straight to Mistral Large 4 (task or not 96.7%, category 96.7% against 90%), but they mix
   two models, so they say nothing yet about either one alone.
+- **Each route alone on mailroom's set,** the same night:
+
+  | Route | Task or not | Precision | Category | Priority in range | 30 emails in |
+  |---|---|---|---|---|---|
+  | `cerebras/qwen-3.8-27b` | 96.7% | 95.0% | 96.7% | 100% | 5 s |
+  | `nvidia/mistralai/mistral-large-4-1t-a52b` | 96.7% | 95.0% | 90.0% | 100% | about 46 min, from an earlier run straight to NVIDIA |
+  | `groq/openai/gpt-oss-120b` | 90.0% | 86.4% | 93.3% | 89.5% | 192 s, one at a time for its token limit |
+
+  `private` was reordered by these scores: Cerebras, then NVIDIA, then Groq, where it had
+  NVIDIA first. Thirty emails is a small set, one email moves a score by three points, and each
+  route ran once; the order is the best guess the evidence allows, not a ranking.
 
 ## To check
 
-- **Each route's own score on mailroom's set.** The same evaluation pinned to one route at a
-  time: the input the 0.2 scores need, and the answer to whether NVIDIA belongs first in
-  `private`.
 - **A day of real mail through `private`,** comparing the configured limits with the 429s that
   actually arrive.
 - **The free tiers' real limits.** The example's figures are published ones; the usage log will
