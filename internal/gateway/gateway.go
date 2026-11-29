@@ -282,13 +282,23 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, client string) {
 			continue
 		}
 		fit++
-		if refusal := s.limits.Take(name); refusal != nil {
+		ticket, refusal := s.limits.Take(name, req.tokens)
+		if refusal != nil {
 			steps = append(steps, step{Route: name, Outcome: "skipped", Detail: refusal.Reason, retryAt: refusal.RetryAt, quota: refusal.Quota()})
 			s.metrics.Add("switchboard_skips_total", metrics.Labels{"route": name, "reason": refusal.Reason}, 1)
 			continue
 		}
 		attempt++
 		res := s.try(w, r, route, req, attempt)
+		switch {
+		case res.in+res.out > 0:
+			s.limits.Settle(ticket, res.in+res.out)
+		case res.firstByte > 0 && res.outcome != usage.ClientError:
+			// The provider answered without a count: the estimate stays.
+		default:
+			// Refused, failed or never answered: nothing to count.
+			s.limits.Settle(ticket, 0)
+		}
 		s.record(usage.Event{
 			At: res.at, Client: client, Profile: p.profile, Route: name, Attempt: attempt,
 			Outcome: res.outcome, Status: res.status, TokensIn: res.in, TokensOut: res.out,
@@ -472,7 +482,6 @@ func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route,
 		}
 		res.firstByte = res.latency
 		res.in, res.out, _ = usageOf(data)
-		s.limits.Tokens(name, res.in+res.out)
 		s.limits.Success(name)
 		s.headers(w, name, attempt, resp.Header.Get("Content-Type"))
 		w.WriteHeader(resp.StatusCode)
@@ -528,7 +537,6 @@ func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route,
 		line, err = reader.ReadBytes('\n')
 	}
 	res.latency = time.Since(start)
-	s.limits.Tokens(name, res.in+res.out)
 	switch res.outcome {
 	case usage.OK:
 		s.limits.Success(name)

@@ -121,7 +121,12 @@ tokens per minute (`tpm`) and per day (`tpd`). Zero means not tracked.
 - **The minute** is a sliding window of the last 60 seconds.
 - **The day** is the provider's: it resets at midnight in `day_resets_in`, UTC by default.
   Gemini's free tier resets at midnight in California.
-- **Tokens** are counted from the `usage` the provider reports, after the answer.
+- **Tokens** are reserved when a request is sent, from the same estimate the context check
+  uses, and settled with the `usage` the provider reports: the real count replaces the
+  reservation, a request refused or never answered releases it, and an answer without a count
+  keeps the estimate. A request that would take the minute or the day past the limit goes to
+  the next route, with the time enough of the minute ages out
+  ([0009](decisions/0009-tokens-reserved-when-sent.md)).
 - **A 429** pauses the route until its `Retry-After` (seconds or a date, at most a day), or for
   `rate_limit_cooldown_seconds` without one.
 - **The breaker** takes a route out for `breaker_cooldown_seconds` after `breaker_failures`

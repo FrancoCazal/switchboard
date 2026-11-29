@@ -1,6 +1,10 @@
 // Package limits keeps, for every route, what its provider still allows: the
 // requests and tokens of the last minute and of the provider's day, a pause a
 // 429 asked for, and a breaker that takes a failing route out for a while.
+//
+// Tokens are reserved when a request is sent, from an estimate, and settled
+// when its answer says how many it used. Counting them only on arrival let
+// several requests in flight overshoot a provider's tokens per minute.
 package limits
 
 import (
@@ -24,6 +28,7 @@ type Breaker struct {
 type stamp struct {
 	at     time.Time
 	tokens int
+	id     uint64 // the ticket that reserved it; 0 for tokens already known
 }
 
 type route struct {
@@ -47,6 +52,16 @@ type Tracker struct {
 	now     func() time.Time
 	breaker Breaker
 	routes  map[string]*route
+	tickets uint64
+}
+
+// Ticket is a request counted against a route, with the tokens reserved for
+// it until Settle replaces them with the real count.
+type Ticket struct {
+	route    string
+	id       uint64
+	reserved int
+	day      string
 }
 
 // New makes a tracker; now is the clock, replaceable in tests.
@@ -116,8 +131,8 @@ func nextDay(now time.Time, loc *time.Location) time.Time {
 	return time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
 }
 
-// check finds why a route cannot take a request, or nil.
-func (rt *route) check(now time.Time) *Refusal {
+// check finds why a route cannot take a request needing about tokens, or nil.
+func (rt *route) check(now time.Time, tokens int) *Refusal {
 	rt.roll(now)
 	if now.Before(rt.openUntil) {
 		return &Refusal{Reason: "breaker_open", RetryAt: rt.openUntil}
@@ -129,62 +144,100 @@ func (rt *route) check(now time.Time) *Refusal {
 	if l.RPD > 0 && rt.dayReq >= l.RPD {
 		return &Refusal{Reason: "rpd", RetryAt: nextDay(now, rt.loc)}
 	}
-	if l.TPD > 0 && rt.dayTok >= l.TPD {
+	// A request bigger than the whole limit still gets its try when nothing
+	// else is counted: waiting would never make room for it.
+	if l.TPD > 0 && rt.dayTok > 0 && rt.dayTok+tokens > l.TPD {
 		return &Refusal{Reason: "tpd", RetryAt: nextDay(now, rt.loc)}
 	}
 	if l.RPM > 0 && len(rt.reqs) >= l.RPM {
 		return &Refusal{Reason: "rpm", RetryAt: rt.reqs[len(rt.reqs)-l.RPM].Add(time.Minute)}
 	}
-	if l.TPM > 0 && rt.minuteTokens() >= l.TPM {
-		return &Refusal{Reason: "tpm", RetryAt: rt.toks[0].at.Add(time.Minute)}
+	if used := rt.minuteTokens(); l.TPM > 0 && used > 0 && used+tokens > l.TPM {
+		return &Refusal{Reason: "tpm", RetryAt: rt.tokensFreeAt(l.TPM - tokens)}
 	}
 	return nil
 }
 
-// Take counts a request against a route if its limits allow one now. Check
-// and count happen together, so two requests cannot both take the last slot.
-func (t *Tracker) Take(name string) *Refusal {
+// tokensFreeAt is when the minute's tokens fall to at most room, as the
+// oldest stamps age out.
+func (rt *route) tokensFreeAt(room int) time.Time {
+	used := rt.minuteTokens()
+	for _, s := range rt.toks {
+		used -= s.tokens
+		if used <= room {
+			return s.at.Add(time.Minute)
+		}
+	}
+	return rt.toks[len(rt.toks)-1].at.Add(time.Minute)
+}
+
+// Take counts a request against a route if its limits allow one now, and
+// reserves the tokens it is estimated to need. Check and count happen
+// together, so two requests cannot both take the last slot.
+func (t *Tracker) Take(name string, estimate int) (*Ticket, *Refusal) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rt, ok := t.routes[name]
 	if !ok {
-		return &Refusal{Reason: "unknown_route", RetryAt: t.now()}
+		return nil, &Refusal{Reason: "unknown_route", RetryAt: t.now()}
 	}
 	now := t.now()
-	if refusal := rt.check(now); refusal != nil {
-		return refusal
+	if estimate < 0 {
+		estimate = 0
 	}
+	if refusal := rt.check(now, estimate); refusal != nil {
+		return nil, refusal
+	}
+	t.tickets++
+	ticket := &Ticket{route: name, id: t.tickets, reserved: estimate, day: rt.day}
 	rt.reqs = append(rt.reqs, now)
 	rt.dayReq++
-	return nil
+	// A stamp even for nothing reserved, so Settle finds the minute it belongs to.
+	rt.toks = append(rt.toks, stamp{at: now, tokens: estimate, id: ticket.id})
+	rt.dayTok += estimate
+	return ticket, nil
 }
 
-// Peek reports what Take would answer, without counting anything.
-func (t *Tracker) Peek(name string) *Refusal {
+// Settle replaces a ticket's reservation with the tokens its answer used.
+// Zero releases it: a request the provider refused or never answered.
+func (t *Tracker) Settle(ticket *Ticket, used int) {
+	if ticket == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[ticket.route]
+	if !ok {
+		return
+	}
+	if used < 0 {
+		used = 0
+	}
+	rt.roll(t.now())
+	for i := range rt.toks {
+		if rt.toks[i].id == ticket.id {
+			rt.toks[i].tokens = used
+			break
+		}
+	}
+	if rt.day == ticket.day {
+		rt.dayTok += used - ticket.reserved
+		if rt.dayTok < 0 {
+			rt.dayTok = 0
+		}
+	}
+}
+
+// Peek reports what Take would answer for a request of about tokens, without
+// counting anything.
+func (t *Tracker) Peek(name string, tokens int) *Refusal {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rt, ok := t.routes[name]
 	if !ok {
 		return &Refusal{Reason: "unknown_route", RetryAt: t.now()}
 	}
-	return rt.check(t.now())
-}
-
-// Tokens adds the tokens an answer used, once known.
-func (t *Tracker) Tokens(name string, n int) {
-	if n <= 0 {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	rt, ok := t.routes[name]
-	if !ok {
-		return
-	}
-	now := t.now()
-	rt.roll(now)
-	rt.toks = append(rt.toks, stamp{at: now, tokens: n})
-	rt.dayTok += n
+	return rt.check(t.now(), tokens)
 }
 
 // Pause keeps a route out until a time, as a 429's Retry-After asks.
@@ -261,7 +314,7 @@ func (t *Tracker) Snapshot() []Status {
 	now := t.now()
 	out := make([]Status, 0, len(t.routes))
 	for name, rt := range t.routes {
-		refusal := rt.check(now)
+		refusal := rt.check(now, 0)
 		out = append(out, Status{
 			Route: name, Limits: rt.limits,
 			MinuteReq: len(rt.reqs), MinuteTok: rt.minuteTokens(),

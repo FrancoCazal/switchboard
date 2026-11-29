@@ -35,8 +35,8 @@ request ─▶ profile or route ─▶ for each route, in order:
 - **Profiles** are ordered lists of routes, `provider/model`, best first. A request names a
   profile, or one route to skip the choice.
 - **Limits** are tracked per route: requests and tokens per minute and per day, in the
-  provider's own day. A 429 pauses the route for its `Retry-After`; repeated failures open a
-  breaker.
+  provider's own day. Tokens are reserved when a request is sent, so requests in flight count.
+  A 429 pauses the route for its `Retry-After`; repeated failures open a breaker.
 - **Hand-over** happens until the first byte of an answer. A stream that stopped halfway is not
   restarted elsewhere: the client keeps what it got.
 - **Privacy:** a provider marked `trains_on_data` never gets a request from a private profile,
@@ -90,6 +90,8 @@ are in [the setup guide](docs/setup.md).
   ([0006](docs/decisions/0006-the-providers-own-day.md)).
 - **Privacy per provider and route** ([0007](docs/decisions/0007-privacy-belongs-to-the-provider-and-the-route.md)),
   and **keys stored as hashes** ([0008](docs/decisions/0008-keys-stored-as-hashes.md)).
+- **Tokens reserved when a request is sent,** settled with the answer's count, after a real 429
+  from Groq with four requests in flight ([0009](docs/decisions/0009-tokens-reserved-when-sent.md)).
 
 ## Tests
 
@@ -101,7 +103,8 @@ The gateway tests run switchboard against `httptest` providers. They cover hand-
 5xx, 404 and silence; the pause a `Retry-After` asks for; the breaker opening and closing;
 limits per minute and per day, with a day that resets in California; a restart reading the day
 back; streams passed through with their usage counted; a stream that never starts, handed over
-within the first-byte timeout; a stream that breaks halfway, not retried; routes passed over for
+within the first-byte timeout; a stream that breaks halfway, not retried; four overlapping
+requests on a route with tokens for three, the fourth handed over before the provider refuses; routes passed over for
 tools, context and privacy; a client error returned as it is; the 429 and 503 a client gets when
 no route answers; keys; and the metrics. Mutating each of those rules makes a test fail.
 

@@ -32,6 +32,11 @@ triage through it, and `check -online` has run against the real providers.
   NVIDIA first. Thirty emails is a small set, one email moves a score by three points, and each
   route ran once; the order is the best guess the evidence allows, not a ranking.
 
+- **Tokens reserved when a request is sent,** the same day, after Groq's 429 in the evaluation:
+  requests in flight count against a route's tokens per minute, so a fourth overlapping request
+  goes to the next route before the provider refuses it
+  ([0009](decisions/0009-tokens-reserved-when-sent.md)).
+
 ## To check
 
 - **A day of real mail through `private`,** comparing the configured limits with the 429s that
@@ -51,11 +56,6 @@ triage through it, and `check -online` has run against the real providers.
   answer, as mailroom does today ([mailroom's note](https://github.com/FrancoCazal/mailroom/blob/main/docs/decisions/0007-the-schema-in-the-prompt.md)).
 - **Limits learned from headers.** Use the rate-limit headers providers send, where they send
   them, to correct the configured figures.
-- **Tokens reserved before sending.** Tokens are counted when an answer arrives, so four
-  requests in flight can overshoot a route's tokens per minute: Groq's one 429 in the
-  evaluation came that way, with 7,716 of its 8,000 counted. An estimate of each request's
-  tokens, reserved when it is sent and settled when it answers, would pass the route over
-  before the provider refuses.
 
 ## 0.3: an experiment
 

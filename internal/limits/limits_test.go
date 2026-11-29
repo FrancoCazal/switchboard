@@ -15,15 +15,15 @@ func TestRequestsPerMinuteFreeUpAMinuteAfterTheOldest(t *testing.T) {
 	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	tr, now := tracker(start)
 	tr.Register("a/m", Limits{RPM: 2}, nil)
-	_ = tr.Take("a/m")
+	_, _ = tr.Take("a/m", 0)
 	*now = now.Add(10 * time.Second)
-	_ = tr.Take("a/m")
-	refusal := tr.Take("a/m")
+	_, _ = tr.Take("a/m", 0)
+	_, refusal := tr.Take("a/m", 0)
 	if refusal == nil || refusal.Reason != "rpm" || !refusal.RetryAt.Equal(start.Add(time.Minute)) || !refusal.Quota() {
 		t.Fatalf("got %+v", refusal)
 	}
 	*now = start.Add(61 * time.Second)
-	if refusal := tr.Take("a/m"); refusal != nil {
+	if _, refusal := tr.Take("a/m", 0); refusal != nil {
 		t.Fatalf("the first request left the window: %v", refusal)
 	}
 }
@@ -31,9 +31,9 @@ func TestRequestsPerMinuteFreeUpAMinuteAfterTheOldest(t *testing.T) {
 func TestTokensPerMinuteCountWhatAnswersUsed(t *testing.T) {
 	tr, _ := tracker(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
 	tr.Register("a/m", Limits{TPM: 100, RPM: 10}, nil)
-	_ = tr.Take("a/m")
-	tr.Tokens("a/m", 120)
-	if refusal := tr.Take("a/m"); refusal == nil || refusal.Reason != "tpm" {
+	ticket, _ := tr.Take("a/m", 0)
+	tr.Settle(ticket, 120)
+	if _, refusal := tr.Take("a/m", 0); refusal == nil || refusal.Reason != "tpm" {
 		t.Fatalf("got %v", refusal)
 	}
 }
@@ -44,16 +44,16 @@ func TestTheBreakerOpensAfterConsecutiveFailuresOnly(t *testing.T) {
 	tr.Failure("a/m")
 	tr.Success("a/m")
 	tr.Failure("a/m")
-	if tr.Peek("a/m") != nil {
+	if tr.Peek("a/m", 0) != nil {
 		t.Fatal("a success in between resets the count")
 	}
 	tr.Failure("a/m")
-	refusal := tr.Peek("a/m")
+	refusal := tr.Peek("a/m", 0)
 	if refusal == nil || refusal.Reason != "breaker_open" || refusal.Quota() {
 		t.Fatalf("got %+v", refusal)
 	}
 	*now = now.Add(61 * time.Second)
-	if tr.Peek("a/m") != nil {
+	if tr.Peek("a/m", 0) != nil {
 		t.Fatal("the cooldown is over")
 	}
 }
@@ -63,13 +63,13 @@ func TestTheDayResetsAtMidnightInTheProvidersZone(t *testing.T) {
 	// 07:30 UTC on the 28th is 23:30 on the 27th in Los Angeles.
 	tr, now := tracker(time.Date(2026, 11, 28, 7, 30, 0, 0, time.UTC))
 	tr.Register("a/m", Limits{RPD: 1}, la)
-	_ = tr.Take("a/m")
-	refusal := tr.Take("a/m")
+	_, _ = tr.Take("a/m", 0)
+	_, refusal := tr.Take("a/m", 0)
 	if refusal == nil || refusal.Reason != "rpd" || !refusal.RetryAt.Equal(time.Date(2026, 11, 28, 8, 0, 0, 0, time.UTC)) {
 		t.Fatalf("got %+v", refusal)
 	}
 	*now = time.Date(2026, 11, 28, 8, 0, 1, 0, time.UTC)
-	if refusal := tr.Take("a/m"); refusal != nil {
+	if _, refusal := tr.Take("a/m", 0); refusal != nil {
 		t.Fatalf("a new day in Los Angeles: %v", refusal)
 	}
 }
@@ -85,7 +85,7 @@ func TestSeedCountsOnlyTodayAndTheLastMinute(t *testing.T) {
 		t.Fatalf("got %+v", st)
 	}
 	tr.Seed("a/m", now.Add(-10*time.Second), 0)
-	if refusal := tr.Peek("a/m"); refusal == nil || refusal.Reason != "rpd" {
+	if refusal := tr.Peek("a/m", 0); refusal == nil || refusal.Reason != "rpd" {
 		t.Fatalf("two today: %v", refusal)
 	}
 }
@@ -95,7 +95,68 @@ func TestAPauseHoldsUntilItsTime(t *testing.T) {
 	tr.Register("a/m", Limits{}, nil)
 	tr.Pause("a/m", now.Add(30*time.Second))
 	tr.Pause("a/m", now.Add(10*time.Second)) // a shorter pause does not shorten it
-	if refusal := tr.Peek("a/m"); refusal == nil || refusal.Reason != "rate_limited" || !refusal.RetryAt.Equal(now.Add(30*time.Second)) {
+	if refusal := tr.Peek("a/m", 0); refusal == nil || refusal.Reason != "rate_limited" || !refusal.RetryAt.Equal(now.Add(30*time.Second)) {
 		t.Fatalf("got %+v", refusal)
+	}
+}
+
+func TestTokensAreReservedWhenARequestIsSentAndSettledWhenItAnswers(t *testing.T) {
+	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	tr, now := tracker(start)
+	tr.Register("a/m", Limits{TPM: 1000, TPD: 5000}, nil)
+
+	first, refusal := tr.Take("a/m", 600)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	// The first is still in flight: its 600 count, so another 600 would overshoot.
+	if _, refusal := tr.Take("a/m", 600); refusal == nil || refusal.Reason != "tpm" || !refusal.RetryAt.Equal(start.Add(time.Minute)) {
+		t.Fatalf("a second request should wait for the first's minute, got %+v", refusal)
+	}
+	// It answered with 300: the reservation becomes the real count.
+	tr.Settle(first, 300)
+	*now = start.Add(time.Second)
+	second, refusal := tr.Take("a/m", 600)
+	if refusal != nil {
+		t.Fatalf("300 + 600 fits in 1000: %v", refusal)
+	}
+	// A request that never got an answer releases what it reserved.
+	tr.Settle(second, 0)
+	if _, refusal := tr.Take("a/m", 700); refusal != nil {
+		t.Fatalf("300 + 700 fits once the second is released: %v", refusal)
+	}
+	if day := tr.Snapshot()[0].DayTok; day != 1000 {
+		t.Fatalf("the day counts what was used and what is still reserved: %d", day)
+	}
+}
+
+func TestTheTokensRefusalSaysWhenEnoughOfTheMinuteAgesOut(t *testing.T) {
+	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	tr, now := tracker(start)
+	tr.Register("a/m", Limits{TPM: 1000}, nil)
+	_, _ = tr.Take("a/m", 400)
+	*now = start.Add(20 * time.Second)
+	_, _ = tr.Take("a/m", 400)
+	*now = start.Add(30 * time.Second)
+	// 800 used; 300 more fits once 100 leave, which the first stamp does at 60 s.
+	_, refusal := tr.Take("a/m", 300)
+	if refusal == nil || !refusal.RetryAt.Equal(start.Add(time.Minute)) {
+		t.Fatalf("got %+v", refusal)
+	}
+	// 700 more needs 500 gone: both stamps, the second at 80 s.
+	refusal = tr.Peek("a/m", 700)
+	if refusal == nil || !refusal.RetryAt.Equal(start.Add(80*time.Second)) {
+		t.Fatalf("got %+v", refusal)
+	}
+}
+
+func TestARequestBiggerThanTheLimitStillGetsATryOnAnIdleRoute(t *testing.T) {
+	tr, _ := tracker(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
+	tr.Register("a/m", Limits{TPM: 100}, nil)
+	if _, refusal := tr.Take("a/m", 500); refusal != nil {
+		t.Fatalf("nothing else is counted, so waiting would never make room: %v", refusal)
+	}
+	if _, refusal := tr.Take("a/m", 10); refusal == nil || refusal.Reason != "tpm" {
+		t.Fatalf("but the next one waits: %v", refusal)
 	}
 }

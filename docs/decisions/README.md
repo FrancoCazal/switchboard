@@ -13,3 +13,4 @@ costs. Each starts with a one-line summary.
 | [0006](0006-the-providers-own-day.md) | Each provider's day, in its own time zone |
 | [0007](0007-privacy-belongs-to-the-provider-and-the-route.md) | Privacy belongs to the provider and the route |
 | [0008](0008-keys-stored-as-hashes.md) | Client keys stored as hashes; anonymous only on loopback |
+| [0009](0009-tokens-reserved-when-sent.md) | Tokens reserved when a request is sent |

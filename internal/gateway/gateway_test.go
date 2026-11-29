@@ -319,10 +319,10 @@ func TestARestartReadsTheDayBackFromTheUsageLog(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("read back %d attempts, %v", n, err)
 	}
-	if refusal := fresh.Peek("a/m"); refusal == nil || refusal.Reason != "rpd" {
+	if refusal := fresh.Peek("a/m", 0); refusal == nil || refusal.Reason != "rpd" {
 		t.Fatalf("a used its 2 requests today before the restart; got %v", refusal)
 	}
-	if fresh.Peek("b/m") != nil {
+	if fresh.Peek("b/m", 0) != nil {
 		t.Fatal("b is untouched")
 	}
 }
@@ -540,5 +540,49 @@ func TestMetricsCountAttemptsAndFallbacks(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %s in\n%s", want, text)
 		}
+	}
+}
+
+func TestRequestsInFlightReserveTokensSoTheNextGoesElsewhereBeforeA429(t *testing.T) {
+	// a holds every request for a moment, so they overlap, and answers 429
+	// only if more than its limit arrives at once, as a provider would.
+	var mu sync.Mutex
+	inFlight, overshoot := 0, false
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inFlight++
+		if inFlight > 3 {
+			overshoot = true
+		}
+		mu.Unlock()
+		time.Sleep(300 * time.Millisecond)
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		answer("from a")(w, r)
+	}
+	a := newProvider(t, slow)
+	b := newProvider(t, answer("from b"))
+	// Each request is about 250 tokens: its messages and max_tokens 200.
+	h := setup(t, map[string]*provider{"a": a, "b": b}, []string{"a/m", "b/m"},
+		setModel("a", map[string]any{"tpm": 800}))
+	body := `{"model":"main","max_tokens":200,"messages":[{"role":"user","content":"` + strings.Repeat("x", 150) + `"}]}`
+
+	routes := make([]string, 4)
+	var wg sync.WaitGroup
+	for i := range routes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			time.Sleep(time.Duration(i) * 20 * time.Millisecond)
+			routes[i] = h.post(body).header.Get("X-Switchboard-Route")
+		}(i)
+	}
+	wg.Wait()
+	if overshoot {
+		t.Fatal("more than a's tokens per minute were in flight at once")
+	}
+	if strings.Join(routes, ",") != "a/m,a/m,a/m,b/m" {
+		t.Fatalf("three fit in a's 800 tokens, the fourth goes to b: %v", routes)
 	}
 }
