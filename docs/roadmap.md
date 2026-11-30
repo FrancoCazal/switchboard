@@ -1,8 +1,9 @@
 # Roadmap
 
 0.1 routes requests across free OpenAI-compatible providers by fit, limits and a fixed order,
-with fallback until the first byte. It has run against stand-ins, including mailroom's own
-triage through it, and `check -online` has run against the real providers.
+with fallback until the first byte. It has run against the real providers: first requests to
+Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `private` profile
+(see Done).
 
 ## Done
 
