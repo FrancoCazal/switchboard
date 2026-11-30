@@ -37,6 +37,13 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   requests in flight count against a route's tokens per minute, so a fourth overlapping request
   goes to the next route before the provider refuses it
   ([0009](decisions/0009-tokens-reserved-when-sent.md)).
+- **JSON output, adapted,** November 30: a request with a JSON schema reaches a route without
+  structured outputs as plain JSON mode with the schema in its instructions, and every answer
+  that is not streamed is checked before it is passed on
+  ([0010](decisions/0010-the-schema-adapted-to-each-route.md)). First real requests, one email
+  each to `cerebras/qwen-3.8-27b`, `groq/openai/gpt-oss-120b` and `cerebras/gpt-oss-120b`, none
+  marked `json_schema`: all three answered in JSON mode and passed the check, in 1.2 s, 0.6 s
+  and 0.5 s.
 
 ## To check
 
@@ -44,6 +51,8 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   actually arrive.
 - **The free tiers' real limits.** The example's figures are published ones; the usage log will
   show the real ones.
+- **A JSON schema sent to a route marked `json_schema`.** In the example only Gemini is, and no
+  request with a schema has gone to it yet.
 
 ## 0.2: quality per task
 
@@ -52,9 +61,6 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   mailroom's 30 emails are the first set.
 - **Catalog sync.** `check -online` on a schedule while serving: a model that leaves its
   provider's list leaves the routes, with a log line and a metric.
-- **JSON output, adapted.** Clients always ask with a JSON schema; for a route without structured
-  outputs, switchboard sends plain JSON mode with the schema in the instructions and checks the
-  answer, as mailroom does today ([mailroom's note](https://github.com/FrancoCazal/mailroom/blob/main/docs/decisions/0007-the-schema-in-the-prompt.md)).
 - **Limits learned from headers.** Use the rate-limit headers providers send, where they send
   them, to correct the configured figures.
 

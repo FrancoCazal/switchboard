@@ -26,6 +26,7 @@ const (
 	ClientError = "client_error" // another 4xx: the request itself is wrong
 	Broken      = "broken"       // the stream stopped after it had started
 	Canceled    = "canceled"     // the client went away
+	Invalid     = "invalid"      // the answer did not fit the JSON schema asked for: the next route is tried
 )
 
 // Event is one attempt at one route.
@@ -147,6 +148,7 @@ type Row struct {
 	Route                         string
 	Attempts, OK, RateLimited     int
 	Failed, Timeouts, ClientError int
+	Invalid                       int // answers that did not fit the schema
 	TokensIn, TokensOut           int
 	P50, P95                      time.Duration // latency of successful attempts
 }
@@ -172,6 +174,8 @@ func Summarize(events []Event) []Row {
 			r.Timeouts++
 		case ClientError:
 			r.ClientError++
+		case Invalid:
+			r.Invalid++
 		case Canceled:
 		default:
 			r.Failed++
@@ -208,11 +212,11 @@ func Format(rows []Row) string {
 	if len(rows) == 0 {
 		return "No attempts in that period.\n"
 	}
-	out := fmt.Sprintf("%-48s %8s %6s %6s %6s %8s %10s %10s %8s %8s\n",
-		"route", "attempts", "ok", "429", "failed", "timeouts", "tokens in", "tokens out", "p50", "p95")
+	out := fmt.Sprintf("%-48s %8s %6s %6s %6s %8s %7s %10s %10s %8s %8s\n",
+		"route", "attempts", "ok", "429", "failed", "timeouts", "invalid", "tokens in", "tokens out", "p50", "p95")
 	for _, r := range rows {
-		out += fmt.Sprintf("%-48s %8d %6d %6d %6d %8d %10d %10d %8s %8s\n",
-			r.Route, r.Attempts, r.OK, r.RateLimited, r.Failed+r.ClientError, r.Timeouts,
+		out += fmt.Sprintf("%-48s %8d %6d %6d %6d %8d %7d %10d %10d %8s %8s\n",
+			r.Route, r.Attempts, r.OK, r.RateLimited, r.Failed+r.ClientError, r.Timeouts, r.Invalid,
 			r.TokensIn, r.TokensOut, r.P50.Round(time.Millisecond), r.P95.Round(time.Millisecond))
 	}
 	return out

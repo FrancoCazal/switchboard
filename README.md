@@ -41,6 +41,9 @@ request ─▶ profile or route ─▶ for each route, in order:
   restarted elsewhere: the client keeps what it got.
 - **Privacy:** a provider marked `trains_on_data` never gets a request from a private profile,
   or one sent with `X-Switchboard-Private: true`.
+- **JSON schemas** work on every route: one without structured outputs gets plain JSON mode with
+  the schema in its instructions, and every answer is checked against the schema before it
+  reaches the client. One that does not fit hands over to the next route.
 
 Every answer says which route gave it, in `X-Switchboard-Route`. When none could, the error lists
 every route and what happened to it.
@@ -92,6 +95,8 @@ are in [the setup guide](docs/setup.md).
   and **keys stored as hashes** ([0008](docs/decisions/0008-keys-stored-as-hashes.md)).
 - **Tokens reserved when a request is sent,** settled with the answer's count, after a real 429
   from Groq with four requests in flight ([0009](docs/decisions/0009-tokens-reserved-when-sent.md)).
+- **A JSON schema adapted to each route,** and every answer checked against it, so clients stop
+  carrying the schema in their own prompts ([0010](docs/decisions/0010-the-schema-adapted-to-each-route.md)).
 
 ## Tests
 
@@ -104,9 +109,12 @@ The gateway tests run switchboard against `httptest` providers. They cover hand-
 limits per minute and per day, with a day that resets in California; a restart reading the day
 back; streams passed through with their usage counted; a stream that never starts, handed over
 within the first-byte timeout; a stream that breaks halfway, not retried; four overlapping
-requests on a route with tokens for three, the fourth handed over before the provider refuses; routes passed over for
-tools, context and privacy; a client error returned as it is; the 429 and 503 a client gets when
-no route answers; keys; and the metrics. Mutating each of those rules makes a test fail.
+requests on a route with tokens for three, the fourth handed over before the provider refuses;
+routes passed over for tools, context and privacy; a JSON schema moved into the instructions of
+a route without structured outputs, the object taken out of a code fence, and an answer that
+does not fit handed over without opening the breaker; a client error returned as it is; the 429
+and 503 a client gets when no route answers; keys; and the metrics. Mutating each of those rules
+makes a test fail.
 
 ## Documentation
 

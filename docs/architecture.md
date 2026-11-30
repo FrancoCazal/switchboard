@@ -41,6 +41,7 @@ flowchart LR
 | Limits | `internal/limits` | Per route: requests and tokens in the last minute and the provider's day, a pause after a 429, a breaker after failures |
 | Usage log | `internal/usage` | One JSON line per attempt in `usage-YYYY-MM-DD.jsonl`; read back at startup and by `switchboard usage` |
 | Gateway | `internal/gateway` | Keys, routing, forwarding, streaming, OpenAI-shaped errors, `/v1/models` |
+| Schema | `internal/schema` | Checks an answer against the JSON schema its request asked for, and finds the object in an answer wrapped in a code fence |
 | Metrics | `internal/metrics` | Counters, gauges and histograms in Prometheus's text format |
 | Command | `cmd/switchboard` | `serve`, `check [-online]`, `key`, `usage` |
 
@@ -59,6 +60,7 @@ flowchart TD
 
   send -- "answer" --> ok["Answer the client"]
   send -- "other 4xx" --> passthrough["Return it as it is"]
+  send -- "an answer that does not<br/>fit the JSON schema" --> next
   fit -- "no" --> next["Next route"]
   take -- "no" --> next
   send -- "429: pause the route" --> next
@@ -73,20 +75,41 @@ when only the providers' limits stood in the way, and 503 when something failed.
 1. **Resolve.** An empty model or `auto` is the default profile. A profile name gives its routes
    in order. `provider/model` gives that single route, with no fallback.
 2. **Fit.** A route is passed over when its model cannot take the request: the request has
-   `tools`, a `response_format` of type `json_schema`, or image parts, and the model is not
-   marked as able; the request is larger than the model's context (messages at about four
-   characters a token, plus the answer's `max_tokens`); or the route is private and the
-   provider may train on the data.
+   `tools` or image parts and the model is not marked as able; the request streams an answer
+   with a JSON schema and the model has no structured outputs; the request is larger than the
+   model's context (messages at about four characters a token, plus the answer's
+   `max_tokens`); or the route is private and the provider may train on the data.
 3. **Take.** The route's limits are checked and counted in one step, so two requests cannot
    both take the last slot of a minute.
 4. **Send.** The body goes to the provider as the client sent it, with only `model` replaced,
-   and `stream_options.include_usage` added for providers marked `stream_usage`.
+   and `stream_options.include_usage` added for providers marked `stream_usage`. A request with
+   a JSON schema, for a model without structured outputs, goes as plain JSON mode with the
+   schema at the end of the system message ([0010](decisions/0010-the-schema-adapted-to-each-route.md)).
 5. **Hand over or answer.** Until the first byte of an answer, a failure leaves the client
    untouched and the next route is tried. After it, the answer belongs to that route
-   ([why](decisions/0003-hand-over-before-the-first-byte.md)).
+   ([why](decisions/0003-hand-over-before-the-first-byte.md)). An answer to a request with a
+   JSON schema is checked before it is passed on, and one that does not fit hands over.
 
-The answer carries `X-Switchboard-Route` and `X-Switchboard-Attempts`. When no route answered,
-the error lists every route with what happened to it.
+The answer carries `X-Switchboard-Route` and `X-Switchboard-Attempts`, and, for a request with a
+JSON schema, `X-Switchboard-Schema`: `provider` when the provider held the model to it,
+`instructions` when switchboard put it in the prompt. When no route answered, the error lists
+every route with what happened to it.
+
+## JSON schemas
+
+A client asks with a JSON schema in `response_format`, whatever routes its profile has.
+
+| Route | What the provider gets | The answer |
+|---|---|---|
+| Marked `json_schema` | The request as sent | Checked against the schema |
+| Not marked | `{"type": "json_object"}`, and "Answer with one JSON object and nothing else, matching this JSON Schema:" with the schema on one line, at the end of the system message | Checked against the schema |
+
+The check covers the keywords structured outputs use: type, enum, const, properties, required,
+additionalProperties, items, the bounds on numbers, strings and arrays, pattern, anyOf, oneOf,
+allOf and `$ref` within the schema. An object inside a code fence or a sentence is taken out, and
+the client gets the object alone. An answer that does not fit is logged as `invalid` and the
+next route is tried. A stream with a schema goes only to routes marked `json_schema`, since it
+reaches the client before it could be checked.
 
 ## Streams
 
@@ -150,6 +173,7 @@ One line per attempt, in `usage_dir/usage-YYYY-MM-DD.jsonl` (the UTC day):
 | `client_error` | Another 4xx, returned to the client | yes |
 | `broken` | A stream stopped after it started | yes |
 | `canceled` | The client went away | yes, when the provider had answered |
+| `invalid` | The answer did not fit the JSON schema asked for | yes |
 
 At startup, switchboard reads the last 48 hours back and counts the attempts that reached a
 provider, so a restart does not hand out the day's quota twice

@@ -18,6 +18,7 @@ func TestOnlyAttemptsThatReachedTheProviderCountAgainstItsQuota(t *testing.T) {
 		{Event{Outcome: ClientError, Status: 400}, true},
 		{Event{Outcome: RateLimited, Status: 429}, false},
 		{Event{Outcome: Timeout}, false},
+		{Event{Outcome: Invalid, Status: 200}, true},
 	}
 	for _, c := range cases {
 		if got := c.event.Reached(); got != c.want {
@@ -63,6 +64,7 @@ func TestSummarizeSumsPerRoute(t *testing.T) {
 		{Route: "a/m", Outcome: OK, TokensIn: 20, TokensOut: 5, LatencyMS: 300},
 		{Route: "a/m", Outcome: RateLimited},
 		{Route: "b/m", Outcome: Timeout},
+		{Route: "b/m", Outcome: Invalid, Status: 200},
 	}
 	rows := Summarize(events)
 	if len(rows) != 2 || rows[0].Route != "a/m" || rows[0].OK != 2 || rows[0].RateLimited != 1 || rows[0].TokensIn != 30 {
@@ -71,7 +73,7 @@ func TestSummarizeSumsPerRoute(t *testing.T) {
 	if rows[0].P50 != 300*time.Millisecond && rows[0].P50 != 100*time.Millisecond {
 		t.Fatalf("p50 %s", rows[0].P50)
 	}
-	if rows[1].Timeouts != 1 {
+	if rows[1].Timeouts != 1 || rows[1].Invalid != 1 || rows[1].Failed != 0 {
 		t.Fatalf("got %+v", rows[1])
 	}
 	if out := Format(rows); !strings.Contains(out, "a/m") || !strings.Contains(out, "tokens in") {

@@ -58,7 +58,8 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 | `stream_usage` | provider | `false` | Ask for token usage at the end of streams |
 | `rpm`, `rpd`, `tpm`, `tpd` | model | `0` | Requests and tokens per minute and per day; `0` is not tracked |
 | `context` | model | `0` | Tokens the model takes; `0` is not checked |
-| `tools`, `json_schema`, `vision` | model | `false` | What the model takes; requests that need it skip models without it |
+| `tools`, `vision` | model | `false` | What the model takes; requests that need it skip models without it |
+| `json_schema` | model | `false` | The model takes a JSON schema in `response_format`. Without it, switchboard puts the schema in the instructions and checks the answer; a stream with a schema skips the model |
 | `candidates`, `private` | profile | | Routes as `provider/model`, best first; never a provider that trains |
 
 Then check it, and ask each provider whether it still has the models you listed:
@@ -128,6 +129,12 @@ MODEL_JSON_SCHEMA=false
 `private` keeps the text of emails away from providers that may train on it. From mailroom's
 Docker container, the host is `host.docker.internal` instead of `127.0.0.1`.
 
+With `MODEL_JSON_SCHEMA=false`, mailroom asks for plain JSON and puts its schema in its own
+prompt. With `true`, it sends the schema in `response_format` and switchboard adapts it to each
+route and checks every answer ([0010](decisions/0010-the-schema-adapted-to-each-route.md));
+mailroom's prompt still carries its own copy, so a route without structured outputs would read
+the schema twice.
+
 ## When something goes wrong
 
 | What you see | Why | What to do |
@@ -137,6 +144,7 @@ Docker container, the host is `host.docker.internal` instead of `127.0.0.1`.
 | `400 no_capable_route` | No route in the profile can take the request | The error says what it needs: tools, a JSON schema, images, privacy or context |
 | `429 quota_exhausted` with `Retry-After` | Every route is at its limits | Wait, add routes, or check the limits against your accounts |
 | `503 no_route_answered` | Every route failed | The `attempts` in the error say what each answered |
+| Attempts with outcome `invalid` | The answer did not fit the request's JSON schema | The `detail` names the fields; the `X-Switchboard-Schema` of a good answer says whether the provider or the instructions held the model to it |
 | A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
 | `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |
 | From Docker, "the response ended prematurely" or a reset connection, and `usage` shows no attempts | switchboard listens on `127.0.0.1` inside the container, out of the published port's reach; images built before the `SWITCHBOARD_LISTEN` default did | `git pull` and `docker compose up -d --build` |

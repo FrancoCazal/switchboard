@@ -237,7 +237,10 @@ func (s *Server) unfit(route config.Route, req *request, private bool) string {
 		return "trains_on_data"
 	case req.needsTools && !m.Tools:
 		return "no_tools"
-	case req.needsJSONSchema && !m.JSONSchema:
+	case req.schema != nil && req.stream && !m.JSONSchema:
+		// A stream reaches the client as it comes, so its JSON cannot be
+		// checked first: only a model that holds to the schema itself can
+		// take it.
 		return "no_json_schema"
 	case req.needsVision && !m.Vision:
 		return "no_vision"
@@ -282,14 +285,16 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, client string) {
 			continue
 		}
 		fit++
-		ticket, refusal := s.limits.Take(name, req.tokens)
+		// A model without structured outputs gets the schema in its instructions.
+		adapt := req.schema != nil && !s.cfg.ModelOf(route).JSONSchema
+		ticket, refusal := s.limits.Take(name, req.estimate(adapt))
 		if refusal != nil {
 			steps = append(steps, step{Route: name, Outcome: "skipped", Detail: refusal.Reason, retryAt: refusal.RetryAt, quota: refusal.Quota()})
 			s.metrics.Add("switchboard_skips_total", metrics.Labels{"route": name, "reason": refusal.Reason}, 1)
 			continue
 		}
 		attempt++
-		res := s.try(w, r, route, req, attempt)
+		res := s.try(w, r, route, req, attempt, adapt)
 		switch {
 		case res.in+res.out > 0:
 			s.limits.Settle(ticket, res.in+res.out)
@@ -372,8 +377,8 @@ func needs(req *request, private bool) string {
 	if req.needsTools {
 		parts = append(parts, "tools")
 	}
-	if req.needsJSONSchema {
-		parts = append(parts, "a JSON schema")
+	if req.schema != nil && req.stream {
+		parts = append(parts, "structured outputs, to stream an answer with a JSON schema")
 	}
 	if req.needsVision {
 		parts = append(parts, "images")
@@ -414,7 +419,9 @@ type result struct {
 
 // try sends the request to one route. Until the first byte of an answer, any
 // failure leaves the client untouched so the next route can answer instead.
-func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route, req *request, attempt int) result {
+// With adapt, a request for a JSON schema goes as plain JSON mode with the
+// schema in the instructions.
+func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route, req *request, attempt int, adapt bool) result {
 	name := route.String()
 	provider := s.cfg.Providers[route.Provider]
 	res := result{at: s.now()}
@@ -426,7 +433,7 @@ func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route,
 	defer watchdog.Stop()
 
 	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.BaseURL+"/chat/completions",
-		bytes.NewReader(req.bodyFor(route.Model, provider.StreamUsage)))
+		bytes.NewReader(req.bodyFor(route.Model, provider.StreamUsage, adapt)))
 	if err != nil {
 		res.outcome, res.detail = usage.Failed, err.Error()
 		s.limits.Failure(name)
@@ -483,6 +490,22 @@ func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route,
 		res.firstByte = res.latency
 		res.in, res.out, _ = usageOf(data)
 		s.limits.Success(name)
+		if req.schema != nil {
+			// The answer is whole and the client has nothing yet: one that
+			// does not fit the schema hands over like a failure, but the
+			// route answered, so its breaker does not count it.
+			checked, problem := req.checkAnswer(data)
+			if problem != "" {
+				res.outcome, res.detail = usage.Invalid, problem
+				return res
+			}
+			data = checked
+			how := "provider"
+			if adapt {
+				how = "instructions"
+			}
+			w.Header().Set("X-Switchboard-Schema", how)
+		}
 		s.headers(w, name, attempt, resp.Header.Get("Content-Type"))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(data)
