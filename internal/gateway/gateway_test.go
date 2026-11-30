@@ -544,10 +544,12 @@ func TestMetricsCountAttemptsAndFallbacks(t *testing.T) {
 }
 
 func TestRequestsInFlightReserveTokensSoTheNextGoesElsewhereBeforeA429(t *testing.T) {
-	// a holds every request for a moment, so they overlap, and answers 429
-	// only if more than its limit arrives at once, as a provider would.
+	// a holds every request until the test lets it go, so they overlap, and
+	// notes if more than its limit is in flight at once, as a provider would
+	// answer 429. It lets go by itself after a while, should a fourth arrive.
 	var mu sync.Mutex
 	inFlight, overshoot := 0, false
+	arrived, release := make(chan struct{}, 4), make(chan struct{})
 	slow := func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		inFlight++
@@ -555,7 +557,11 @@ func TestRequestsInFlightReserveTokensSoTheNextGoesElsewhereBeforeA429(t *testin
 			overshoot = true
 		}
 		mu.Unlock()
-		time.Sleep(300 * time.Millisecond)
+		arrived <- struct{}{}
+		select {
+		case <-release:
+		case <-time.After(2 * time.Second):
+		}
 		mu.Lock()
 		inFlight--
 		mu.Unlock()
@@ -568,16 +574,19 @@ func TestRequestsInFlightReserveTokensSoTheNextGoesElsewhereBeforeA429(t *testin
 		setModel("a", map[string]any{"tpm": 800}))
 	body := `{"model":"main","max_tokens":200,"messages":[{"role":"user","content":"` + strings.Repeat("x", 150) + `"}]}`
 
+	// Three requests, each sent once the one before has reached a.
 	routes := make([]string, 4)
 	var wg sync.WaitGroup
-	for i := range routes {
+	for i := 0; i < 3; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			time.Sleep(time.Duration(i) * 20 * time.Millisecond)
 			routes[i] = h.post(body).header.Get("X-Switchboard-Route")
 		}(i)
+		<-arrived
 	}
+	routes[3] = h.post(body).header.Get("X-Switchboard-Route")
+	close(release)
 	wg.Wait()
 	if overshoot {
 		t.Fatal("more than a's tokens per minute were in flight at once")
