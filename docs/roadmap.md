@@ -62,6 +62,13 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   answers. A run earlier that day on mailroom's original emails gave Qwen 97.7%, Mistral Large
   4 88.1% with three emails unanswered, and gpt-oss-120b 86.4%. Thirty emails is a small set:
   each check is worth about 1.1 points, and an email has two to four.
+- **Catalog sync,** the same day: `serve` reads each provider's list of models at startup and
+  every hour ([0012](decisions/0012-the-catalog-read-while-serving.md)). With
+  `groq/llama-3.3-70b-versatile`, the model Groq retired in August, added to a copy of the
+  configuration, all four providers' lists were read and the route was out 2.5 s after `serve`
+  started: one warning in the log, one `switchboard_catalog_changes_total`, and
+  `switchboard_route_listed` 0 for it and 1 for the other seven routes. A request for that route
+  alone got a 503 with `not_listed` and never reached Groq.
 
 ## To check
 
@@ -74,8 +81,6 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
 
 ## 0.2: quality per task
 
-- **Catalog sync.** `check -online` on a schedule while serving: a model that leaves its
-  provider's list leaves the routes, with a log line and a metric.
 - **Limits learned from headers.** Use the rate-limit headers providers send, where they send
   them, to correct the configured figures.
 

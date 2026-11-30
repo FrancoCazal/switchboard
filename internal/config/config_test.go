@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(vars map[string]string) func(string) string {
@@ -46,8 +47,14 @@ func TestAValidFileLoadsWithItsDefaults(t *testing.T) {
 	if len(routes) != 2 || routes[1].Model != "mistralai/mistral-large-4-1t-a52b" || routes[1].Provider != "nvidia" {
 		t.Fatalf("routes: %+v", routes)
 	}
-	if cfg.FirstByteTimeoutSeconds != 30 || cfg.BreakerFailures != 3 || cfg.UsageDir != "data" {
+	if cfg.FirstByteTimeoutSeconds != 30 || cfg.BreakerFailures != 3 || cfg.UsageDir != "data" || cfg.CatalogSync() != time.Hour {
 		t.Fatalf("defaults: %+v", cfg)
+	}
+
+	off := strings.Replace(valid, `"listen": "127.0.0.1:4350",`, `"listen": "127.0.0.1:4350", "catalog_sync_minutes": -1,`, 1)
+	cfg, err = Parse([]byte(off), env(map[string]string{"NVIDIA_API_KEY": "n", "GEMINI_API_KEY": "g"}), true)
+	if err != nil || cfg.CatalogSync() != 0 {
+		t.Fatalf("a negative number turns the catalog reads off: %v %v", cfg.CatalogSync(), err)
 	}
 }
 

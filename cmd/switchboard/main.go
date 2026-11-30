@@ -29,6 +29,7 @@ import (
 	"time"
 	_ "time/tzdata" // providers' day zones work in a container without zone files
 
+	"github.com/FrancoCazal/switchboard/internal/catalog"
 	"github.com/FrancoCazal/switchboard/internal/config"
 	"github.com/FrancoCazal/switchboard/internal/eval"
 	"github.com/FrancoCazal/switchboard/internal/gateway"
@@ -129,7 +130,13 @@ func serve(args []string, stderr io.Writer) error {
 	errs := make(chan error, 1)
 	go func() { errs <- httpServer.ListenAndServe() }()
 	logger.Info("listening", "address", cfg.Listen, "routes", len(cfg.Routes()), "profiles", len(cfg.Profiles),
-		"default_profile", cfg.DefaultProfile, "attempts_read_back", seeded, "anonymous", len(cfg.Clients) == 0)
+		"default_profile", cfg.DefaultProfile, "attempts_read_back", seeded, "anonymous", len(cfg.Clients) == 0,
+		"catalog_sync_minutes", int(cfg.CatalogSync().Minutes()))
+	// A model that leaves its provider's list leaves the routes before it
+	// fails a request.
+	if every := cfg.CatalogSync(); every > 0 {
+		go server.WatchCatalog(ctx, every)
+	}
 
 	select {
 	case err := <-errs:
@@ -213,14 +220,16 @@ func check(args []string, stdout io.Writer) error {
 	}
 	sort.Strings(providers)
 	gone := 0
-	client := &http.Client{Timeout: 20 * time.Second}
+	client := &http.Client{}
 	for _, name := range providers {
 		p := cfg.Providers[name]
 		if p.APIKey == "" {
 			fmt.Fprintf(stdout, "  %s: skipped, no key\n", name)
 			continue
 		}
-		have, err := catalog(client, p)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		have, err := catalog.Fetch(ctx, client, p)
+		cancel()
 		if err != nil {
 			fmt.Fprintf(stdout, "  %s: %v\n", name, err)
 			continue
@@ -246,36 +255,6 @@ func check(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%d configured models are not in their providers' lists", gone)
 	}
 	return nil
-}
-
-func catalog(client *http.Client, p *config.Provider) (map[string]bool, error) {
-	req, err := http.NewRequest(http.MethodGet, p.BaseURL+"/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+p.APIKey)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET /models answered %d", resp.StatusCode)
-	}
-	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list); err != nil {
-		return nil, fmt.Errorf("reading GET /models: %w", err)
-	}
-	have := map[string]bool{}
-	for _, m := range list.Data {
-		// Gemini lists its models as models/<name>.
-		have[strings.TrimPrefix(m.ID, "models/")] = true
-	}
-	return have, nil
 }
 
 func limit(n int) string {

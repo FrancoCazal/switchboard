@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FrancoCazal/switchboard/internal/catalog"
 	"github.com/FrancoCazal/switchboard/internal/config"
 	"github.com/FrancoCazal/switchboard/internal/limits"
 	"github.com/FrancoCazal/switchboard/internal/metrics"
@@ -121,6 +122,9 @@ func (s *Server) declareMetrics() {
 	m.Counter("switchboard_tokens_total", "Tokens by route and direction, as providers report them.")
 	m.Histogram("switchboard_first_byte_seconds", "Time to a route's first byte, for answered attempts.",
 		[]float64{0.25, 0.5, 1, 2, 5, 10, 20, 30, 60})
+	m.Counter("switchboard_catalog_checks_total", "Reads of a provider's list of models, by outcome.")
+	m.Counter("switchboard_catalog_changes_total", "Routes that left or came back to their provider's list of models.")
+	m.Gauge("switchboard_route_listed", "1 when a route's model was in its provider's list at the last read.")
 	m.Gauge("switchboard_route_available", "1 when a route can take a request now.")
 	m.Gauge("switchboard_route_requests_today", "Requests a route has taken in its provider's day.")
 	m.Gauge("switchboard_route_requests_per_day", "A route's daily request limit, when one is set.")
@@ -132,12 +136,81 @@ func (s *Server) declareMetrics() {
 				available = 0
 			}
 			set("switchboard_route_available", l, available)
+			listed := 1.0
+			if !st.Listed {
+				listed = 0
+			}
+			set("switchboard_route_listed", l, listed)
 			set("switchboard_route_requests_today", l, float64(st.DayReq))
 			if st.Limits.RPD > 0 {
 				set("switchboard_route_requests_per_day", l, float64(st.Limits.RPD))
 			}
 		}
 	})
+}
+
+// SyncCatalog asks every provider with a key for its models, once. A route
+// whose model is not listed takes no requests until it is listed again, and
+// each change is logged and counted. A provider that cannot be asked keeps its
+// routes as they were.
+func (s *Server) SyncCatalog(ctx context.Context) {
+	names := make([]string, 0, len(s.cfg.Providers))
+	for name := range s.cfg.Providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		p := s.cfg.Providers[name]
+		if p.APIKey == "" {
+			continue
+		}
+		asking, cancel := context.WithTimeout(ctx, 20*time.Second)
+		have, err := catalog.Fetch(asking, s.client, p)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			s.metrics.Add("switchboard_catalog_checks_total", metrics.Labels{"provider": name, "outcome": "error"}, 1)
+			s.logger.Warn("catalog not read; routes left as they were", "provider", name, "error", err.Error())
+			continue
+		}
+		s.metrics.Add("switchboard_catalog_checks_total", metrics.Labels{"provider": name, "outcome": "ok"}, 1)
+		models := make([]string, 0, len(p.Models))
+		for model := range p.Models {
+			models = append(models, model)
+		}
+		sort.Strings(models)
+		for _, model := range models {
+			route := name + "/" + model
+			listed := have[model]
+			if !s.limits.SetListed(route, listed) {
+				continue
+			}
+			s.metrics.Add("switchboard_catalog_changes_total", metrics.Labels{"route": route, "listed": strconv.FormatBool(listed)}, 1)
+			if listed {
+				s.logger.Info("route listed again; back in the routes", "route", route)
+			} else {
+				s.logger.Warn("route not in its provider's list of models; out of the routes", "route", route)
+			}
+		}
+	}
+}
+
+// WatchCatalog syncs the catalog at once and then every interval, until ctx
+// ends.
+func (s *Server) WatchCatalog(ctx context.Context, every time.Duration) {
+	s.SyncCatalog(ctx)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.SyncCatalog(ctx)
+		}
+	}
 }
 
 // Handler routes the gateway's endpoints.

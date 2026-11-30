@@ -84,6 +84,9 @@ type Config struct {
 	BreakerCooldownSeconds int `json:"breaker_cooldown_seconds"`
 	// How long a 429 without Retry-After keeps a route out.
 	RateLimitCooldownSeconds int `json:"rate_limit_cooldown_seconds"`
+	// How often `serve` asks each provider for its list of models. Default 60;
+	// a negative number turns it off.
+	CatalogSyncMinutes int `json:"catalog_sync_minutes"`
 
 	Clients   []Client             `json:"clients"`
 	Providers map[string]*Provider `json:"providers"`
@@ -142,6 +145,14 @@ func (c *Config) BreakerCooldown() time.Duration {
 }
 func (c *Config) RateLimitCooldown() time.Duration {
 	return time.Duration(c.RateLimitCooldownSeconds) * time.Second
+}
+
+// CatalogSync is how often to read the providers' lists of models; 0 is never.
+func (c *Config) CatalogSync() time.Duration {
+	if c.CatalogSyncMinutes < 0 {
+		return 0
+	}
+	return time.Duration(c.CatalogSyncMinutes) * time.Minute
 }
 
 // Problems is every problem found in a file, reported together.
@@ -304,6 +315,9 @@ func defaults(cfg *Config) {
 	}
 	if cfg.BreakerCooldownSeconds <= 0 {
 		cfg.BreakerCooldownSeconds = 60
+	}
+	if cfg.CatalogSyncMinutes == 0 {
+		cfg.CatalogSyncMinutes = 60
 	}
 	if cfg.RateLimitCooldownSeconds <= 0 {
 		cfg.RateLimitCooldownSeconds = 60

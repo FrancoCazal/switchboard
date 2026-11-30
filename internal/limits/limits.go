@@ -44,6 +44,7 @@ type route struct {
 	pausedUntil time.Time // after a 429
 	failures    int       // consecutive
 	openUntil   time.Time // breaker
+	delisted    bool      // the provider's list of models no longer has it
 }
 
 // Tracker holds every route's state. It is safe for concurrent use.
@@ -84,7 +85,7 @@ func (t *Tracker) Register(name string, limits Limits, loc *time.Location) {
 
 // Refusal says why a route cannot take a request now, and when it can.
 type Refusal struct {
-	Reason  string    // rpm, rpd, tpm, tpd, rate_limited, breaker_open
+	Reason  string    // rpm, rpd, tpm, tpd, rate_limited, breaker_open, not_listed
 	RetryAt time.Time // the earliest time it may work again
 }
 
@@ -134,6 +135,9 @@ func nextDay(now time.Time, loc *time.Location) time.Time {
 // check finds why a route cannot take a request needing about tokens, or nil.
 func (rt *route) check(now time.Time, tokens int) *Refusal {
 	rt.roll(now)
+	if rt.delisted {
+		return &Refusal{Reason: "not_listed"}
+	}
 	if now.Before(rt.openUntil) {
 		return &Refusal{Reason: "breaker_open", RetryAt: rt.openUntil}
 	}
@@ -263,6 +267,20 @@ func (t *Tracker) Failure(name string) {
 	}
 }
 
+// SetListed records whether the route's model is in its provider's list of
+// models. A route that is not takes no requests until it is listed again. It
+// reports whether that changed.
+func (t *Tracker) SetListed(name string, listed bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok || rt.delisted == !listed {
+		return false
+	}
+	rt.delisted = !listed
+	return true
+}
+
 // Success closes the breaker and resets the count of failures.
 func (t *Tracker) Success(name string) {
 	t.mu.Lock()
@@ -304,6 +322,7 @@ type Status struct {
 	Limits               Limits
 	MinuteReq, MinuteTok int
 	DayReq, DayTok       int
+	Listed               bool
 	Refusal              *Refusal
 }
 
@@ -319,6 +338,7 @@ func (t *Tracker) Snapshot() []Status {
 			Route: name, Limits: rt.limits,
 			MinuteReq: len(rt.reqs), MinuteTok: rt.minuteTokens(),
 			DayReq: rt.dayReq, DayTok: rt.dayTok,
+			Listed:  !rt.delisted,
 			Refusal: refusal,
 		})
 	}

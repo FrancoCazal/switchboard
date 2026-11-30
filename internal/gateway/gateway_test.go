@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,11 +39,28 @@ type provider struct {
 	script []func(w http.ResponseWriter, r *http.Request)
 	calls  []map[string]any
 	auth   []string
+	// What GET /models lists, and the status it answers with when not 200.
+	catalog       []string
+	catalogStatus int
 }
 
 func newProvider(t *testing.T, script ...func(w http.ResponseWriter, r *http.Request)) *provider {
-	p := &provider{t: t, script: script}
+	p := &provider{t: t, script: script, catalog: []string{"m"}}
 	p.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.catalogStatus != 0 {
+				w.WriteHeader(p.catalogStatus)
+				return
+			}
+			var data []map[string]string
+			for _, id := range p.catalog {
+				data = append(data, map[string]string{"id": id, "object": "model"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		p.mu.Lock()
@@ -107,6 +125,25 @@ type harness struct {
 	server *httptest.Server
 	dir    string
 	gw     *Server
+	logs   *syncBuffer
+}
+
+// syncBuffer collects log lines from several goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // setup builds a gateway over the providers, named a, b and c, each with one
@@ -148,10 +185,11 @@ func setup(t *testing.T, providers map[string]*provider, profile []string, tweak
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	gw := New(cfg, tracker, log, Options{Now: c.Now})
+	logs := &syncBuffer{}
+	gw := New(cfg, tracker, log, Options{Now: c.Now, Logger: slog.New(slog.NewJSONHandler(logs, nil))})
 	server := httptest.NewServer(gw.Handler())
 	t.Cleanup(server.Close)
-	return &harness{t: t, cfg: cfg, clock: c, server: server, dir: dir, gw: gw}
+	return &harness{t: t, cfg: cfg, clock: c, server: server, dir: dir, gw: gw, logs: logs}
 }
 
 // setModel changes one model's settings.

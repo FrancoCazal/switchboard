@@ -160,3 +160,24 @@ func TestARequestBiggerThanTheLimitStillGetsATryOnAnIdleRoute(t *testing.T) {
 		t.Fatalf("but the next one waits: %v", refusal)
 	}
 }
+
+func TestARouteNotInItsProvidersListTakesNothingUntilItIsBack(t *testing.T) {
+	tr, _ := tracker(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
+	tr.Register("a/m", Limits{}, nil)
+	if tr.SetListed("a/m", true) {
+		t.Fatal("a route starts listed")
+	}
+	if !tr.SetListed("a/m", false) || tr.SetListed("a/m", false) {
+		t.Fatal("only a change is reported")
+	}
+	if _, refusal := tr.Take("a/m", 0); refusal == nil || refusal.Reason != "not_listed" || refusal.Quota() {
+		t.Fatalf("got %+v", refusal)
+	}
+	if st := tr.Snapshot()[0]; st.Listed || st.Refusal == nil {
+		t.Fatalf("status %+v", st)
+	}
+	tr.SetListed("a/m", true)
+	if _, refusal := tr.Take("a/m", 0); refusal != nil {
+		t.Fatalf("listed again: %v", refusal)
+	}
+}

@@ -52,6 +52,7 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 | `request_timeout_seconds` | top | `120` | A whole non-streamed answer |
 | `breaker_failures`, `breaker_cooldown_seconds` | top | `3`, `60` | Consecutive failures that take a route out, and for how long |
 | `rate_limit_cooldown_seconds` | top | `60` | Pause after a 429 without `Retry-After` |
+| `catalog_sync_minutes` | top | `60` | How often `serve` asks each provider for its list of models; a negative number turns it off |
 | `clients` | top | none | Keys allowed to call, by SHA-256; none means local callers only |
 | `base_url`, `api_key_env` | provider | | Where it is, and the variable with its key |
 | `trains_on_data` | provider | `false` | Private routes skip it |
@@ -72,7 +73,9 @@ set -a; . ./.env; set +a
 ./switchboard check -online
 ```
 
-A model a provider dropped shows as `NOT LISTED`, before it fails a request.
+A model a provider dropped shows as `NOT LISTED`, before it fails a request. While serving,
+switchboard asks the same at startup and every `catalog_sync_minutes`, and takes such a route out
+by itself until the provider lists it again.
 
 ## 3. Run
 
@@ -176,6 +179,8 @@ the schema twice.
 | Attempts with outcome `invalid` | The answer did not fit the request's JSON schema | The `detail` names the fields; the `X-Switchboard-Schema` of a good answer says whether the provider or the instructions held the model to it |
 | A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
 | `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |
+| The log says `route not in its provider's list of models; out of the routes` | The same, found while serving; the route takes no requests | Replace the model; if the provider serves it without listing it, set `catalog_sync_minutes` to `-1` |
+| The log says `catalog not read; routes left as they were` | The provider's `GET /models` failed or came back empty | Nothing changed; check the key and `base_url` if it keeps happening |
 | `profiles.X.task: set scores_file` | A profile names a task with nowhere to read its scores | Set `scores_file`, or remove `task` |
 | `eval` ends with `Not written, since they answered no case` | Those routes failed, timed out or stayed at their limits for every case | The misses list why; a slow model may need a longer `-first-byte` |
 | The profile's order did not change after `eval` | Profiles are ordered at startup | Restart `serve` |

@@ -28,7 +28,7 @@ gets an answer from whichever route can give one.
 ```
 request ─▶ profile or route ─▶ for each route, in order:
                                   can its model take it?   tools · JSON schema · images · context · privacy
-                                  do its limits allow it?  per minute · per day · paused · breaker
+                                  do its limits allow it?  per minute · per day · paused · breaker · listed
                                   send it ─▶ answer, or hand over if nothing came back
 ```
 
@@ -38,6 +38,8 @@ request ─▶ profile or route ─▶ for each route, in order:
 - **Limits** are tracked per route: requests and tokens per minute and per day, in the
   provider's own day. Tokens are reserved when a request is sent, so requests in flight count.
   A 429 pauses the route for its `Retry-After`; repeated failures open a breaker.
+- **Catalogs** are read while serving: every hour, each provider is asked for its list of
+  models, and a model that left it leaves the routes until it is listed again.
 - **Hand-over** happens until the first byte of an answer. A stream that stopped halfway is not
   restarted elsewhere: the client keeps what it got.
 - **Privacy:** a provider marked `trains_on_data` never gets a request from a private profile,
@@ -101,6 +103,8 @@ are in [the setup guide](docs/setup.md).
   carrying the schema in their own prompts ([0010](docs/decisions/0010-the-schema-adapted-to-each-route.md)).
 - **Profiles ordered by scores from evaluations,** run through the same gateway that serves, so
   the next model is measured the way the last one was ([0011](docs/decisions/0011-scores-from-evaluations.md)).
+- **The providers' catalogs read while serving;** an empty or unreadable list changes nothing
+  ([0012](docs/decisions/0012-the-catalog-read-while-serving.md)).
 
 ## Tests
 
@@ -117,11 +121,12 @@ requests on a route with tokens for three, the fourth handed over before the pro
 routes passed over for tools, context and privacy; a JSON schema moved into the instructions of
 a route without structured outputs, the object taken out of a code fence, and an answer that
 does not fit handed over without opening the breaker; a client error returned as it is; the 429
-and 503 a client gets when no route answers; keys; and the metrics. An evaluation set runs
-against two stand-in routes, one that sorts its emails right and one that files everything as
-urgent, and `check` shows the profile ordered by the scores it wrote; a route that fails keeps
-being asked, since its failures are part of its score. Mutating each of those rules makes a
-test fail.
+and 503 a client gets when no route answers; a model that leaves its provider's list, out of
+the routes and back, and an empty list that changes nothing; keys; and the metrics. An
+evaluation set runs against two stand-in routes, one that sorts its emails right and one that
+files everything as urgent, and `check` shows the profile ordered by the scores it wrote; a
+route that fails keeps being asked, since its failures are part of its score. Mutating each of
+those rules makes a test fail.
 
 ## Documentation
 
@@ -133,7 +138,7 @@ test fail.
 
 ## What is not done
 
-- **Catalog sync and limits learned from headers,** the rest of 0.2 ([roadmap](docs/roadmap.md)).
+- **Limits learned from headers,** the rest of 0.2 ([roadmap](docs/roadmap.md)).
 - **One instance.** Limits live in one process and its log.
 - **Chat completions only.**
 

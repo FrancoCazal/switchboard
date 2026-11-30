@@ -16,6 +16,7 @@ flowchart LR
     tracker["Limits<br/>quotas · pauses · breaker"]
     log["Usage log<br/>JSONL per day"]
     scores["Scores<br/>per task and route"]
+    catalog["Catalog sync<br/>each provider's models"]
     metrics["/metrics"]
   end
 
@@ -34,13 +35,19 @@ flowchart LR
   router -- "every attempt" --> log
   log -. "read back at startup" .-> tracker
   scores -. "profile order at startup" .-> router
+  catalog -. "GET /models, hourly" .-> cerebras
+  catalog -.-> groq
+  catalog -.-> gemini
+  catalog -.-> nvidia
+  catalog -. "routes listed or not" .-> tracker
   tracker -. "route gauges" .-> metrics
 ```
 
 | Part | Where | What it does |
 |---|---|---|
 | Configuration | `internal/config` | Providers, their models' limits and abilities, profiles, client keys; every problem reported at once |
-| Limits | `internal/limits` | Per route: requests and tokens in the last minute and the provider's day, a pause after a 429, a breaker after failures |
+| Limits | `internal/limits` | Per route: requests and tokens in the last minute and the provider's day, a pause after a 429, a breaker after failures, and whether its provider lists it |
+| Catalog | `internal/catalog` | Asks a provider for its list of models; `check -online` and `serve` both use it |
 | Usage log | `internal/usage` | One JSON line per attempt in `usage-YYYY-MM-DD.jsonl`; read back at startup and by `switchboard usage` |
 | Gateway | `internal/gateway` | Keys, routing, forwarding, streaming, OpenAI-shaped errors, `/v1/models` |
 | Schema | `internal/schema` | Checks an answer against the JSON schema its request asked for, and finds the object in an answer wrapped in a code fence |
@@ -191,6 +198,23 @@ tokens per minute (`tpm`) and per day (`tpd`). Zero means not tracked.
 - **The breaker** takes a route out for `breaker_cooldown_seconds` after `breaker_failures`
   consecutive failures: server errors, a refused key, a model the provider no longer has, or
   no first byte in time. One success closes it.
+- **Not listed.** A route whose model is missing from its provider's list takes nothing until it
+  is listed again (see [Catalogs](#catalogs)).
+
+## Catalogs
+
+`serve` asks each provider for `GET /models` at startup and then every `catalog_sync_minutes`,
+60 by default ([0012](decisions/0012-the-catalog-read-while-serving.md)). `check -online` makes
+the same request once.
+
+| The provider's list | What happens |
+|---|---|
+| Has the model | Nothing, or the route is back if it was out: an info line, `route listed again; back in the routes` |
+| Does not have it | The route is out: a warning, `route not in its provider's list of models; out of the routes`. A profile passes it over with `not_listed`; a request for that route alone gets a 503 that says so |
+| Cannot be read, or is empty | Nothing changes: a warning, `catalog not read; routes left as they were` |
+
+Each change counts once in `switchboard_catalog_changes_total`, and `switchboard_route_listed` is
+0 while a route is out. A negative `catalog_sync_minutes` turns the reads off.
 
 ## The usage log
 
@@ -236,4 +260,6 @@ loopback address.
 | `switchboard_fallbacks_total` | `profile` |
 | `switchboard_tokens_total` | `route`, `direction` |
 | `switchboard_first_byte_seconds` | `route` (histogram) |
-| `switchboard_route_available`, `switchboard_route_requests_today`, `switchboard_route_requests_per_day` | `route` |
+| `switchboard_route_available`, `switchboard_route_requests_today`, `switchboard_route_requests_per_day`, `switchboard_route_listed` | `route` |
+| `switchboard_catalog_checks_total` | `provider`, `outcome` (`ok` or `error`) |
+| `switchboard_catalog_changes_total` | `route`, `listed` |
