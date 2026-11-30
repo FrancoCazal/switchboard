@@ -1,3 +1,5 @@
+![switchboard](docs/brand/banner-1280x320.png)
+
 # switchboard
 
 Every call finds a free line. switchboard puts several OpenAI-compatible model providers behind
