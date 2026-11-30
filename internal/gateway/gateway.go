@@ -128,6 +128,7 @@ func (s *Server) declareMetrics() {
 	m.Gauge("switchboard_route_available", "1 when a route can take a request now.")
 	m.Gauge("switchboard_route_requests_today", "Requests a route has taken in its provider's day.")
 	m.Gauge("switchboard_route_requests_per_day", "A route's daily request limit, when one is set.")
+	m.Gauge("switchboard_route_limit", "A route's limits in use: configured, or learned from its provider's headers.")
 	m.GaugeFunc(func(set func(string, metrics.Labels, float64)) {
 		for _, st := range s.limits.Snapshot() {
 			l := metrics.Labels{"route": st.Route}
@@ -144,6 +145,14 @@ func (s *Server) declareMetrics() {
 			set("switchboard_route_requests_today", l, float64(st.DayReq))
 			if st.Limits.RPD > 0 {
 				set("switchboard_route_requests_per_day", l, float64(st.Limits.RPD))
+			}
+			for _, lim := range []struct {
+				name  string
+				value int
+			}{{"rpm", st.Limits.RPM}, {"rpd", st.Limits.RPD}, {"tpm", st.Limits.TPM}, {"tpd", st.Limits.TPD}} {
+				if lim.value > 0 {
+					set("switchboard_route_limit", metrics.Labels{"route": st.Route, "limit": lim.name}, float64(lim.value))
+				}
 			}
 		}
 	})
@@ -377,6 +386,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, client string) {
 			// Refused, failed or never answered: nothing to count.
 			s.limits.Settle(ticket, 0)
 		}
+		s.learn(name, res.observed)
 		s.record(usage.Event{
 			At: res.at, Client: client, Profile: p.profile, Route: name, Attempt: attempt,
 			Outcome: res.outcome, Status: res.status, TokensIn: res.in, TokensOut: res.out,
@@ -524,6 +534,48 @@ type result struct {
 	at        time.Time
 	latency   time.Duration
 	firstByte time.Duration
+	observed  []limits.Observation // what the provider's rate-limit headers said
+}
+
+// observe reads the rate-limit headers a provider is configured to send.
+func observe(names map[string]config.LimitHeader, h http.Header) []limits.Observation {
+	var out []limits.Observation
+	for limit, n := range names {
+		o := limits.Observation{Name: limit}
+		if v, ok := headerInt(h, n.Limit); ok && v > 0 {
+			o.Limit = v
+		}
+		if v, ok := headerInt(h, n.Remaining); ok {
+			o.Remaining, o.HasRemaining = v, true
+		}
+		if o.Limit > 0 || o.HasRemaining {
+			out = append(out, o)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func headerInt(h http.Header, name string) (int, bool) {
+	if name == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(h.Get(name)), 64)
+	if err != nil || v < 0 || v > math.MaxInt32 {
+		return 0, false
+	}
+	return int(v), true
+}
+
+// learn corrects a route's limits from its provider's headers, after the
+// attempt's tokens are settled, and logs a figure that changed.
+func (s *Server) learn(route string, observed []limits.Observation) {
+	if len(observed) == 0 {
+		return
+	}
+	for _, c := range s.limits.Learn(route, observed) {
+		s.logger.Info("limit learned from the provider's headers", "route", route, "limit", c.Name, "was", c.From, "now", c.To)
+	}
 }
 
 // try sends the request to one route. Until the first byte of an answer, any
@@ -561,6 +613,7 @@ func (s *Server) try(w http.ResponseWriter, r *http.Request, route config.Route,
 	}
 	defer resp.Body.Close()
 	res.status = resp.StatusCode
+	res.observed = observe(provider.LimitHeaders, resp.Header)
 
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:

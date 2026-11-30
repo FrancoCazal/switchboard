@@ -181,3 +181,59 @@ func TestARouteNotInItsProvidersListTakesNothingUntilItIsBack(t *testing.T) {
 		t.Fatalf("listed again: %v", refusal)
 	}
 }
+
+func TestAProvidersFigureReplacesTheConfiguredOne(t *testing.T) {
+	tr, _ := tracker(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
+	tr.Register("a/m", Limits{RPM: 300}, nil)
+	changes := tr.Learn("a/m", []Observation{{Name: "rpm", Limit: 450}, {Name: "tpm", Limit: 150000}})
+	if len(changes) != 2 || changes[0] != (Change{Name: "rpm", From: 300, To: 450}) || changes[1] != (Change{Name: "tpm", From: 0, To: 150000}) {
+		t.Fatalf("changes %+v", changes)
+	}
+	if again := tr.Learn("a/m", []Observation{{Name: "rpm", Limit: 450}}); len(again) != 0 {
+		t.Fatalf("the same figure is no change: %+v", again)
+	}
+	if l := tr.Snapshot()[0].Limits; l.RPM != 450 || l.TPM != 150000 {
+		t.Fatalf("limits %+v", l)
+	}
+	// A figure without what is left says nothing of what was used.
+	if st := tr.Snapshot()[0]; st.MinuteReq != 0 || st.MinuteTok != 0 {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestWhatIsLeftRaisesTheCountButNeverLowersIt(t *testing.T) {
+	tr, now := tracker(time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC))
+	tr.Register("a/m", Limits{RPD: 1000, TPM: 8000, RPM: 30, TPD: 200000}, nil)
+	ticket, _ := tr.Take("a/m", 100)
+	tr.Settle(ticket, 100)
+	// Another client on the same key used most of the minute's tokens, 900
+	// of the day's requests and half the day's tokens.
+	tr.Learn("a/m", []Observation{
+		{Name: "tpm", Limit: 8000, Remaining: 1000, HasRemaining: true},
+		{Name: "rpd", Limit: 1000, Remaining: 100, HasRemaining: true},
+		{Name: "rpm", Remaining: 25, HasRemaining: true},
+		{Name: "tpd", Remaining: 100000, HasRemaining: true},
+	})
+	st := tr.Snapshot()[0]
+	if st.MinuteTok != 7000 || st.DayReq != 900 || st.MinuteReq != 5 || st.DayTok != 100000 {
+		t.Fatalf("status %+v", st)
+	}
+	if _, refusal := tr.Take("a/m", 1500); refusal == nil || refusal.Reason != "tpm" {
+		t.Fatalf("1,500 more tokens do not fit: %v", refusal)
+	}
+	// The provider says more is left than switchboard counts: the count stays.
+	tr.Learn("a/m", []Observation{{Name: "rpd", Remaining: 999, HasRemaining: true}, {Name: "tpm", Remaining: 8000, HasRemaining: true}})
+	if st := tr.Snapshot()[0]; st.DayReq != 900 || st.MinuteTok != 7000 {
+		t.Fatalf("status %+v", st)
+	}
+	// A remainder above the limit, as Cerebras has sent for its hourly
+	// tokens, says nothing.
+	tr.Learn("a/m", []Observation{{Name: "rpd", Limit: 1000, Remaining: 4000, HasRemaining: true}})
+	if st := tr.Snapshot()[0]; st.DayReq != 900 {
+		t.Fatalf("status %+v", st)
+	}
+	*now = now.Add(61 * time.Second)
+	if _, refusal := tr.Take("a/m", 1500); refusal != nil {
+		t.Fatalf("a minute later the tokens are free: %v", refusal)
+	}
+}

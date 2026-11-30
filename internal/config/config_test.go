@@ -82,6 +82,31 @@ func TestEveryProblemIsReportedTogether(t *testing.T) {
 	}
 }
 
+func TestLimitHeadersNameALimitAndAHeader(t *testing.T) {
+	headers := `"api_key_env": "NVIDIA_API_KEY",
+      "limit_headers": {
+        "rpd": {"limit": "x-ratelimit-limit-requests", "remaining": "x-ratelimit-remaining-requests"},
+        "tpm": {"remaining": "x-ratelimit-remaining-tokens"},
+        "rph": {"limit": "x-ratelimit-limit-requests-hour"},
+        "tpd": {}
+      },`
+	_, err := Parse([]byte(strings.Replace(valid, `"api_key_env": "NVIDIA_API_KEY",`, headers, 1)), env(nil), false)
+	if err == nil {
+		t.Fatal("expected problems")
+	}
+	for _, want := range []string{
+		`providers.nvidia.limit_headers: "rph" is not rpm, rpd, tpm or tpd`,
+		`providers.nvidia.limit_headers.tpd: name a limit or a remaining header`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
+	}
+	if strings.Count(err.Error(), "limit_headers") != 2 {
+		t.Fatalf("rpd and tpm are fine: %v", err)
+	}
+}
+
 func TestMissingKeysAreFineForCheck(t *testing.T) {
 	if _, err := Parse([]byte(valid), env(nil), false); err != nil {
 		t.Fatalf("check runs without keys: %v", err)

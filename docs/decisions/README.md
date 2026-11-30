@@ -17,3 +17,4 @@ costs. Each starts with a one-line summary.
 | [0010](0010-the-schema-adapted-to-each-route.md) | A JSON schema adapted to each route, and every answer checked |
 | [0011](0011-scores-from-evaluations.md) | Profiles ordered by scores from evaluations |
 | [0012](0012-the-catalog-read-while-serving.md) | The providers' catalogs read while serving |
+| [0013](0013-limits-learned-from-headers.md) | Limits learned from the providers' headers |

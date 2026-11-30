@@ -7,14 +7,14 @@ answers 429, fails, or stays silent, the next one answers instead.
 
 One Go binary, no dependencies outside the standard library.
 
-> **Status: 0.1.** The tests run it against stand-in providers, and mailroom's triage has run
-> through it end to end, with a 429 from the first route and the answer from the second.
-> Against the real providers, `check -online` caught a model Groq had retired, and mailroom's
-> 30-email evaluation ran through the `private` profile: 30 answers, no errors, 36 seconds.
-> NVIDIA, first in the profile, timed out four times and its breaker opened; Groq took the next
-> requests until it sent a real 429; Cerebras answered the rest. Run against each route alone,
-> the same set ranked Cerebras's Qwen first, and `private` now starts there. See
-> [What is not done](#what-is-not-done).
+> **Status: 0.2.** The tests run it against stand-in providers, and mailroom's triage has run
+> through it end to end. Each part of 0.2 has run against the real providers, on November 30.
+> Three routes without structured outputs answered a request with a JSON schema.
+> `switchboard eval` scored the `private` routes on mailroom's 30 emails, translated to English
+> (Cerebras's Qwen 97.7%, gpt-oss-120b on Groq 89.8%, Mistral Large 4 on NVIDIA 79.0%, with
+> seven emails it did not answer in time), and `private` is ordered by those scores. The catalog read took a model Groq retired out of the routes 2.5 s after
+> start, and Cerebras's headers raised Qwen's configured 300 requests a minute to 450. A day of
+> real mail through it is still to come. See [What is not done](#what-is-not-done).
 
 ## Why
 
@@ -37,7 +37,9 @@ request ─▶ profile or route ─▶ for each route, in order:
   `switchboard eval` measured for that task.
 - **Limits** are tracked per route: requests and tokens per minute and per day, in the
   provider's own day. Tokens are reserved when a request is sent, so requests in flight count.
-  A 429 pauses the route for its `Retry-After`; repeated failures open a breaker.
+  A 429 pauses the route for its `Retry-After`; repeated failures open a breaker. Where a
+  provider states its limits in response headers, as Groq and Cerebras do, its figures replace
+  the configured ones.
 - **Catalogs** are read while serving: every hour, each provider is asked for its list of
   models, and a model that left it leaves the routes until it is listed again.
 - **Hand-over** happens until the first byte of an answer. A stream that stopped halfway is not
@@ -89,7 +91,7 @@ are in [the setup guide](docs/setup.md).
   not handed out twice ([0002](docs/decisions/0002-a-usage-log-not-a-database.md)).
 - **Hand over only before the first byte,** and for a stream the first byte is the first line,
   not the headers ([0003](docs/decisions/0003-hand-over-before-the-first-byte.md)).
-- **Routing in layers:** fit, then limits, then the profile's order; quality scores next
+- **Routing in layers:** fit, then limits, then the profile's order, written or from scores
   ([0004](docs/decisions/0004-routing-in-layers.md)).
 - **Which failures hand over:** 429 pauses, 5xx, 401, 403, 404 and silence count toward the
   breaker, other 4xx go back to the client ([0005](docs/decisions/0005-which-failures-hand-over.md)).
@@ -105,6 +107,8 @@ are in [the setup guide](docs/setup.md).
   the next model is measured the way the last one was ([0011](docs/decisions/0011-scores-from-evaluations.md)).
 - **The providers' catalogs read while serving;** an empty or unreadable list changes nothing
   ([0012](docs/decisions/0012-the-catalog-read-while-serving.md)).
+- **Limits learned from the providers' headers,** mapped per provider, since the same header
+  name means per day at Groq and per minute at OpenAI ([0013](docs/decisions/0013-limits-learned-from-headers.md)).
 
 ## Tests
 
@@ -122,23 +126,25 @@ routes passed over for tools, context and privacy; a JSON schema moved into the 
 a route without structured outputs, the object taken out of a code fence, and an answer that
 does not fit handed over without opening the breaker; a client error returned as it is; the 429
 and 503 a client gets when no route answers; a model that leaves its provider's list, out of
-the routes and back, and an empty list that changes nothing; keys; and the metrics. An
-evaluation set runs against two stand-in routes, one that sorts its emails right and one that
-files everything as urgent, and `check` shows the profile ordered by the scores it wrote; a
-route that fails keeps being asked, since its failures are part of its score. Mutating each of
-those rules makes a test fail.
+the routes and back, and an empty list that changes nothing; limits read from Groq's headers,
+the day's figure replacing the configured one and the tokens left in the minute handing over
+before a 429; keys; and the metrics. An evaluation set runs against two stand-in routes, one
+that sorts its emails right and one that files everything as urgent, and `check` shows the
+profile ordered by the scores it wrote; a route that fails keeps being asked, since its
+failures are part of its score. Mutating each of those rules makes a test fail.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): components, a request's path, streams, limits, the usage
-  log, endpoints and metrics, with diagrams.
-- [Setup](docs/setup.md): provider keys, every setting, Docker, using it from mailroom, and what
-  to do when something goes wrong.
+- [Architecture](docs/architecture.md): components, a request's path, JSON schemas,
+  evaluations, streams, limits, catalogs, the usage log, endpoints and metrics, with diagrams.
+- [Setup](docs/setup.md): provider keys, every setting, evaluations, Docker, using it from
+  mailroom, and what to do when something goes wrong.
 - [Decisions](docs/decisions/README.md) and the [roadmap](docs/roadmap.md).
 
 ## What is not done
 
-- **Limits learned from headers,** the rest of 0.2 ([roadmap](docs/roadmap.md)).
+- **A classifier** that picks the profile per request, the experiment planned for 0.3
+  ([roadmap](docs/roadmap.md)).
 - **One instance.** Limits live in one process and its log.
 - **Chat completions only.**
 

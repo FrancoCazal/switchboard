@@ -42,6 +42,9 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 }
 ```
 
+Groq and Cerebras also state their limits in each answer's headers, and the example's
+`limit_headers` lets switchboard take the figures from there; NVIDIA sends none.
+
 | Setting | Where | Default | What it is |
 |---|---|---|---|
 | `listen` | top | `127.0.0.1:4350` | Address to listen on; `SWITCHBOARD_LISTEN` overrides it |
@@ -58,6 +61,7 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 | `trains_on_data` | provider | `false` | Private routes skip it |
 | `day_resets_in` | provider | `UTC` | The zone its daily limits reset in; Gemini's is `America/Los_Angeles` |
 | `stream_usage` | provider | `false` | Ask for token usage at the end of streams |
+| `limit_headers` | provider | none | Which response headers carry `rpm`, `rpd`, `tpm` and `tpd`: `{"limit": "...", "remaining": "..."}` for each. The provider's figures replace the model's; the example has Groq's and Cerebras's |
 | `rpm`, `rpd`, `tpm`, `tpd` | model | `0` | Requests and tokens per minute and per day; `0` is not tracked |
 | `context` | model | `0` | Tokens the model takes; `0` is not checked |
 | `tools`, `vision` | model | `false` | What the model takes; requests that need it skip models without it |
@@ -177,7 +181,9 @@ the schema twice.
 | `429 quota_exhausted` with `Retry-After` | Every route is at its limits | Wait, add routes, or check the limits against your accounts |
 | `503 no_route_answered` | Every route failed | The `attempts` in the error say what each answered |
 | Attempts with outcome `invalid` | The answer did not fit the request's JSON schema | The `detail` names the fields; the `X-Switchboard-Schema` of a good answer says whether the provider or the instructions held the model to it |
-| A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
+| A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Set `limit_headers` if the provider sends them; otherwise lower `rpm`/`rpd`; check `day_resets_in` |
+| The log says `limit learned from the provider's headers` | The provider's figure differs from the one configured; `was` and `now` show both | Nothing to do; copy `now` into the configuration to start from it after a restart |
+| `providers.X.limit_headers: "rph" is not rpm, rpd, tpm or tpd` | Only those four are tracked | Leave the others out: hourly limits are not tracked |
 | `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |
 | The log says `route not in its provider's list of models; out of the routes` | The same, found while serving; the route takes no requests | Replace the model; if the provider serves it without listing it, set `catalog_sync_minutes` to `-1` |
 | The log says `catalog not read; routes left as they were` | The provider's `GET /models` failed or came back empty | Nothing changed; check the key and `base_url` if it keeps happening |

@@ -43,9 +43,21 @@ type Provider struct {
 	// Ask for token usage at the end of a stream (stream_options.include_usage).
 	StreamUsage bool             `json:"stream_usage"`
 	Models      map[string]Model `json:"models"`
+	// The rate-limit headers the provider sends with each answer, by the
+	// limit they speak of (rpm, rpd, tpm, tpd). The names differ between
+	// providers, and so does what they mean: Groq's x-ratelimit-limit-requests
+	// is per day, OpenAI's per minute.
+	LimitHeaders map[string]LimitHeader `json:"limit_headers"`
 
 	APIKey   string         `json:"-"`
 	Location *time.Location `json:"-"`
+}
+
+// LimitHeader names the headers that carry one limit: its figure, and how
+// much of it is left. Either may be empty.
+type LimitHeader struct {
+	Limit     string `json:"limit"`
+	Remaining string `json:"remaining"`
 }
 
 // Profile is an ordered list of routes a request can take, best first.
@@ -237,6 +249,16 @@ func Parse(raw []byte, getenv func(string) string, requireKeys bool) (*Config, e
 		for model, m := range p.Models {
 			if m.RPM < 0 || m.RPD < 0 || m.TPM < 0 || m.TPD < 0 || m.Context < 0 {
 				add("providers.%s.models.%s: limits may not be negative", name, model)
+			}
+		}
+		for limit, h := range p.LimitHeaders {
+			switch limit {
+			case "rpm", "rpd", "tpm", "tpd":
+			default:
+				add("providers.%s.limit_headers: %q is not rpm, rpd, tpm or tpd", name, limit)
+			}
+			if h.Limit == "" && h.Remaining == "" {
+				add("providers.%s.limit_headers.%s: name a limit or a remaining header", name, limit)
 			}
 		}
 	}

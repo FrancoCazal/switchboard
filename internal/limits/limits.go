@@ -267,6 +267,96 @@ func (t *Tracker) Failure(name string) {
 	}
 }
 
+// Observation is what a provider's rate-limit headers said about one limit:
+// its figure, and how much of it is left.
+type Observation struct {
+	Name         string // rpm, rpd, tpm or tpd
+	Limit        int    // 0 when the provider did not say
+	Remaining    int
+	HasRemaining bool
+}
+
+// Change is a limit the provider set to a figure other than the one in use.
+type Change struct {
+	Name     string
+	From, To int
+}
+
+// Learn corrects a route from what its provider's headers said. A limit the
+// provider states replaces the configured one. What it says is left raises
+// the route's count to match, when the provider has seen more than
+// switchboard counted, as when other clients share the key; it never lowers
+// it, since requests in flight may not have reached the provider yet. It
+// returns the limits that changed.
+func (t *Tracker) Learn(name string, observations []Observation) []Change {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rt, ok := t.routes[name]
+	if !ok {
+		return nil
+	}
+	now := t.now()
+	rt.roll(now)
+	var changes []Change
+	for _, o := range observations {
+		limit := rt.limits.get(o.Name)
+		if o.Limit > 0 && o.Limit != limit {
+			changes = append(changes, Change{Name: o.Name, From: limit, To: o.Limit})
+			rt.limits.set(o.Name, o.Limit)
+			limit = o.Limit
+		}
+		if !o.HasRemaining || o.Remaining < 0 {
+			continue
+		}
+		// A limit not tracked, or more left than the limit, as Cerebras has
+		// sent for its hourly tokens, makes used zero or less, which raises
+		// nothing below.
+		used := limit - o.Remaining
+		switch o.Name {
+		case "rpm":
+			for n := len(rt.reqs); n < used; n++ {
+				rt.reqs = append(rt.reqs, now)
+			}
+		case "tpm":
+			if counted := rt.minuteTokens(); counted < used {
+				rt.toks = append(rt.toks, stamp{at: now, tokens: used - counted})
+			}
+		case "rpd":
+			rt.dayReq = max(rt.dayReq, used)
+		case "tpd":
+			rt.dayTok = max(rt.dayTok, used)
+		}
+	}
+	return changes
+}
+
+func (l *Limits) get(name string) int {
+	switch name {
+	case "rpm":
+		return l.RPM
+	case "rpd":
+		return l.RPD
+	case "tpm":
+		return l.TPM
+	case "tpd":
+		return l.TPD
+	}
+	return 0
+}
+
+func (l *Limits) set(name string, v int) {
+	switch name {
+	case "rpm":
+		l.RPM = v
+	case "rpd":
+		l.RPD = v
+	case "tpm":
+		l.TPM = v
+	case "tpd":
+		l.TPD = v
+	}
+}
+
 // SetListed records whether the route's model is in its provider's list of
 // models. A route that is not takes no requests until it is listed again. It
 // reports whether that changed.

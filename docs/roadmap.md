@@ -1,9 +1,9 @@
 # Roadmap
 
 0.1 routes requests across free OpenAI-compatible providers by fit, limits and a fixed order,
-with fallback until the first byte. It has run against the real providers: first requests to
-Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `private` profile
-(see Done).
+with fallback until the first byte. 0.2 adds quality per task: profiles ordered by scores from
+evaluations, a JSON schema adapted to each route, the providers' catalogs read while serving,
+and limits learned from their headers. Each has run against the real providers (see Done).
 
 ## Done
 
@@ -46,8 +46,8 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   and 0.5 s.
 - **Scores from evaluations,** the same day: `switchboard eval` ran mailroom's set against the
   three `private` routes at once, through the gateway, with 300 seconds for a first byte
-  ([0011](decisions/0011-scores-from-evaluations.md)). The set in the repository gives the 18
-  emails mailroom has in Spanish in English, translated:
+  ([0011](decisions/0011-scores-from-evaluations.md)). In the repository's set, the 18 emails
+  mailroom has in Spanish are translated to English:
 
   | Route | Score | Task or not | Category | Priority in range | No answer | 30 emails in |
   |---|---|---|---|---|---|---|
@@ -69,20 +69,29 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   started: one warning in the log, one `switchboard_catalog_changes_total`, and
   `switchboard_route_listed` 0 for it and 1 for the other seven routes. A request for that route
   alone got a 503 with `not_listed` and never reached Groq.
+- **Limits learned from headers,** the same day: a provider's `limit_headers` say which response
+  headers carry which limit, and the figures it states replace the configured ones
+  ([0013](decisions/0013-limits-learned-from-headers.md)). One request each, straight to the
+  providers, showed Groq's per-day requests and per-minute tokens, Cerebras's minute, hour and
+  day for both, and nothing from NVIDIA. Through switchboard, with the example's mapping, one
+  request to `cerebras/qwen-3.8-27b` set its limits to 450 requests and 150,000 tokens a minute
+  (300 requests configured) and 648,000 requests and 216,000,000 tokens a day (not configured),
+  each with a log line. One to `groq/openai/gpt-oss-20b` stated the configured 1,000 requests a
+  day and 8,000 tokens a minute, and nothing changed.
 
 ## To check
 
 - **A day of real mail through `private`,** comparing the configured limits with the 429s that
   actually arrive.
-- **The free tiers' real limits.** The example's figures are published ones; the usage log will
-  show the real ones.
+- **NVIDIA's and Gemini's real limits.** Groq and Cerebras state theirs in headers; NVIDIA sends
+  none, and no request has gone to Gemini yet. The usage log will show where the configured
+  figures are wrong.
+- **Whether Groq's day refills as it goes.** After one request to `openai/gpt-oss-20b`, Groq
+  said 999 of 1,000 left and that the requests reset in 1 min 26.4 s, a day divided by 1,000;
+  a second request a few minutes later still left 999. If the day refills one request at a
+  time, switchboard's count, which waits for the provider's midnight, is stricter than Groq's.
 - **A JSON schema sent to a route marked `json_schema`.** In the example only Gemini is, and no
   request with a schema has gone to it yet.
-
-## 0.2: quality per task
-
-- **Limits learned from headers.** Use the rate-limit headers providers send, where they send
-  them, to correct the configured figures.
 
 ## 0.3: an experiment
 

@@ -181,8 +181,9 @@ silence allowed between two lines.
 
 ## Limits
 
-Each route tracks what its configuration sets: requests per minute (`rpm`) and per day (`rpd`),
-tokens per minute (`tpm`) and per day (`tpd`). Zero means not tracked.
+Each route tracks what its configuration sets, or what its provider's headers state: requests
+per minute (`rpm`) and per day (`rpd`), tokens per minute (`tpm`) and per day (`tpd`). Zero
+means not tracked.
 
 - **The minute** is a sliding window of the last 60 seconds.
 - **The day** is the provider's: it resets at midnight in `day_resets_in`, UTC by default.
@@ -200,6 +201,19 @@ tokens per minute (`tpm`) and per day (`tpd`). Zero means not tracked.
   no first byte in time. One success closes it.
 - **Not listed.** A route whose model is missing from its provider's list takes nothing until it
   is listed again (see [Catalogs](#catalogs)).
+- **Learned from headers.** For a provider with `limit_headers`, each answer's rate-limit
+  headers correct the route after its tokens are settled: a figure the provider states replaces
+  the one in use, with a log line, `limit learned from the provider's headers`, when it changes;
+  and what it says is left raises switchboard's count when the provider has seen more, as when
+  another client shares the key. It never lowers the count, since requests in flight may not
+  have reached the provider yet. `switchboard_route_limit` shows the figures in use
+  ([0013](decisions/0013-limits-learned-from-headers.md)).
+
+| Provider | Headers | Mapped to |
+|---|---|---|
+| Groq | `x-ratelimit-limit-requests`, `x-ratelimit-limit-tokens`, and a `remaining` for each | `rpd`, `tpm` |
+| Cerebras | `x-ratelimit-limit-requests-minute`, `-day`, the same for tokens, and a `remaining` for each | `rpm`, `rpd`, `tpm`, `tpd` |
+| NVIDIA | none | the configured figures |
 
 ## Catalogs
 
@@ -261,5 +275,6 @@ loopback address.
 | `switchboard_tokens_total` | `route`, `direction` |
 | `switchboard_first_byte_seconds` | `route` (histogram) |
 | `switchboard_route_available`, `switchboard_route_requests_today`, `switchboard_route_requests_per_day`, `switchboard_route_listed` | `route` |
+| `switchboard_route_limit` | `route`, `limit` (`rpm`, `rpd`, `tpm` or `tpd`) |
 | `switchboard_catalog_checks_total` | `provider`, `outcome` (`ok` or `error`) |
 | `switchboard_catalog_changes_total` | `route`, `listed` |

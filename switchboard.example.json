@@ -13,6 +13,12 @@
     "cerebras": {
       "base_url": "https://api.cerebras.ai/v1",
       "api_key_env": "CEREBRAS_API_KEY",
+      "limit_headers": {
+        "rpm": { "limit": "x-ratelimit-limit-requests-minute", "remaining": "x-ratelimit-remaining-requests-minute" },
+        "rpd": { "limit": "x-ratelimit-limit-requests-day", "remaining": "x-ratelimit-remaining-requests-day" },
+        "tpm": { "limit": "x-ratelimit-limit-tokens-minute", "remaining": "x-ratelimit-remaining-tokens-minute" },
+        "tpd": { "limit": "x-ratelimit-limit-tokens-day", "remaining": "x-ratelimit-remaining-tokens-day" }
+      },
       "models": {
         "qwen-3.8-27b": { "rpm": 300, "context": 64000 },
         "gpt-oss-120b": { "rpm": 5, "tpd": 1000000, "context": 65000 }
@@ -31,6 +37,10 @@
     "groq": {
       "base_url": "https://api.groq.com/openai/v1",
       "api_key_env": "GROQ_API_KEY",
+      "limit_headers": {
+        "rpd": { "limit": "x-ratelimit-limit-requests", "remaining": "x-ratelimit-remaining-requests" },
+        "tpm": { "limit": "x-ratelimit-limit-tokens", "remaining": "x-ratelimit-remaining-tokens" }
+      },
       "models": {
         "openai/gpt-oss-20b": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000, "context": 131072, "tools": true },
         "openai/gpt-oss-120b": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000, "context": 131072, "tools": true }
