@@ -1,0 +1,99 @@
+{
+  "tasks": {
+    "triage": {
+      "cerebras/qwen-3.8-27b": {
+        "score": 0.9773,
+        "cases": 30,
+        "no_answer": 0,
+        "invalid": 0,
+        "measures": {
+          "actionable": {
+            "passed": 29,
+            "of": 30
+          },
+          "category": {
+            "passed": 29,
+            "of": 30
+          },
+          "dueDate": {
+            "passed": 5,
+            "of": 5
+          },
+          "not_urgent": {
+            "passed": 4,
+            "of": 4
+          },
+          "priority": {
+            "passed": 19,
+            "of": 19
+          }
+        },
+        "seconds": 5.6,
+        "at": "2026-11-30T12:25:37.866547819Z",
+        "set": "evals/mailroom-triage.json"
+      },
+      "groq/openai/gpt-oss-120b": {
+        "score": 0.8977,
+        "cases": 30,
+        "no_answer": 0,
+        "invalid": 0,
+        "measures": {
+          "actionable": {
+            "passed": 27,
+            "of": 30
+          },
+          "category": {
+            "passed": 28,
+            "of": 30
+          },
+          "dueDate": {
+            "passed": 5,
+            "of": 5
+          },
+          "not_urgent": {
+            "passed": 4,
+            "of": 4
+          },
+          "priority": {
+            "passed": 15,
+            "of": 19
+          }
+        },
+        "seconds": 184.1,
+        "at": "2026-11-30T12:25:37.865372062Z",
+        "set": "evals/mailroom-triage.json"
+      },
+      "nvidia/mistralai/mistral-large-4-1t-a52b": {
+        "score": 0.7901,
+        "cases": 30,
+        "no_answer": 7,
+        "invalid": 0,
+        "measures": {
+          "actionable": {
+            "passed": 23,
+            "of": 30
+          },
+          "category": {
+            "passed": 22,
+            "of": 30
+          },
+          "dueDate": {
+            "passed": 2,
+            "of": 2
+          },
+          "not_urgent": {
+            "passed": 2,
+            "of": 4
+          },
+          "priority": {
+            "passed": 15,
+            "of": 15
+          }
+        },
+        "seconds": 1524.5,
+        "at": "2026-11-30T12:25:37.865990958Z",
+        "set": "evals/mailroom-triage.json"
+      }
+    }
+  }
+}

@@ -15,6 +15,7 @@ flowchart LR
     router["Router<br/>profile → routes"]
     tracker["Limits<br/>quotas · pauses · breaker"]
     log["Usage log<br/>JSONL per day"]
+    scores["Scores<br/>per task and route"]
     metrics["/metrics"]
   end
 
@@ -32,6 +33,7 @@ flowchart LR
   router --> nvidia
   router -- "every attempt" --> log
   log -. "read back at startup" .-> tracker
+  scores -. "profile order at startup" .-> router
   tracker -. "route gauges" .-> metrics
 ```
 
@@ -42,8 +44,9 @@ flowchart LR
 | Usage log | `internal/usage` | One JSON line per attempt in `usage-YYYY-MM-DD.jsonl`; read back at startup and by `switchboard usage` |
 | Gateway | `internal/gateway` | Keys, routing, forwarding, streaming, OpenAI-shaped errors, `/v1/models` |
 | Schema | `internal/schema` | Checks an answer against the JSON schema its request asked for, and finds the object in an answer wrapped in a code fence |
+| Evaluations | `internal/eval` | Reads an evaluation set, grades each answer against its checks, and keeps the scores per task and route |
 | Metrics | `internal/metrics` | Counters, gauges and histograms in Prometheus's text format |
-| Command | `cmd/switchboard` | `serve`, `check [-online]`, `key`, `usage` |
+| Command | `cmd/switchboard` | `serve`, `check [-online]`, `eval`, `key`, `usage` |
 
 ## A request's path
 
@@ -73,7 +76,8 @@ When no route is left: 400 if no route could take the request at all, 429 with `
 when only the providers' limits stood in the way, and 503 when something failed.
 
 1. **Resolve.** An empty model or `auto` is the default profile. A profile name gives its routes
-   in order. `provider/model` gives that single route, with no fallback.
+   in order: as written, or, for a profile with a `task`, by score (see
+   [Evaluations](#evaluations)). `provider/model` gives that single route, with no fallback.
 2. **Fit.** A route is passed over when its model cannot take the request: the request has
    `tools` or image parts and the model is not marked as able; the request streams an answer
    with a JSON schema and the model has no structured outputs; the request is larger than the
@@ -110,6 +114,38 @@ allOf and `$ref` within the schema. An object inside a code fence or a sentence 
 the client gets the object alone. An answer that does not fit is logged as `invalid` and the
 next route is tried. A stream with a schema goes only to routes marked `json_schema`, since it
 reaches the client before it could be checked.
+
+## Evaluations
+
+`switchboard eval -set <file>` measures how well each route does one task
+([0011](decisions/0011-scores-from-evaluations.md)).
+
+```mermaid
+flowchart LR
+  set["Evaluation set<br/>request · cases · checks"] --> eval["switchboard eval"]
+  eval -- "each case to one route,<br/>every route at once" --> gw["Gateway<br/>in the same process"]
+  gw --> providers["Providers"]
+  gw -- "client eval" --> log["Usage log"]
+  eval -- "score per route" --> scores["scores_file"]
+  scores -. "next start" .-> serve["serve and check:<br/>profiles with a task, by score"]
+```
+
+- **A set** is one task: a request every case shares, the messages each case adds, and checks on
+  the fields of the answer. [`evals/`](../evals/README.md) has the format and mailroom's set.
+- **The run** sends each case to one route through the gateway `serve` uses, without a port or
+  a key: the same JSON schema handling, the same limits, read back from the usage log, and the
+  same log, with `eval` as the client. Routes run at the same time, four cases at once on each.
+  A case that meets the route's limits waits for them, up to `-wait`; the breaker is off, since
+  a slow route's timeouts are part of what is measured. A private set skips providers that may
+  train on the data, and a provider without its key is skipped.
+- **The score** is the share of checks passed over all cases. A case with no answer, or with an
+  answer that does not fit the set's schema, fails every check that has no `when`.
+- **The scores file** keeps the last result per task and route: the score, each check's tally,
+  the cases with no answer and the invalid ones, the seconds the run took and when it ran. A
+  route that answered no case is left out.
+- **The order.** At startup, `serve` and `check` order each profile with a `task` by its routes'
+  scores, best first. Ties keep the written order; routes without a score go after the scored
+  ones, in the written order. `serve` logs the order, and `check` prints each route's score.
 
 ## Streams
 

@@ -365,6 +365,42 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, client string) {
 		"No route in "+describe(p)+" answered. The attempts say why.", steps)
 }
 
+// Complete answers one chat completion as POST /v1/chat/completions would, for
+// a caller in the same process, such as `switchboard eval`: the same routing,
+// limits, checks and usage log, under the client name given, with no key and
+// no port.
+func (s *Server) Complete(ctx context.Context, client string, body []byte, header http.Header) (int, http.Header, []byte) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return http.StatusInternalServerError, nil, []byte(err.Error())
+	}
+	for k, v := range header {
+		r.Header[k] = v
+	}
+	w := &recorder{header: http.Header{}, status: http.StatusOK}
+	s.chat(w, r, client)
+	return w.status, w.header, w.body.Bytes()
+}
+
+// recorder keeps an answer in memory, for Complete.
+type recorder struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	wrote  bool
+}
+
+func (w *recorder) Header() http.Header { return w.header }
+func (w *recorder) WriteHeader(status int) {
+	if !w.wrote {
+		w.status, w.wrote = status, true
+	}
+}
+func (w *recorder) Write(p []byte) (int, error) {
+	w.wrote = true
+	return w.body.Write(p)
+}
+
 func describe(p *plan) string {
 	if p.profile != "" {
 		return "profile " + strconv.Quote(p.profile)

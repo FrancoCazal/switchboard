@@ -1,6 +1,7 @@
 {
   "listen": "127.0.0.1:4350",
   "usage_dir": "data",
+  "scores_file": "evals/scores.json",
   "default_profile": "fast",
   "first_byte_timeout_seconds": 30,
   "request_timeout_seconds": 120,
@@ -63,6 +64,7 @@
     },
     "private": {
       "private": true,
+      "task": "triage",
       "candidates": [
         "cerebras/qwen-3.8-27b",
         "nvidia/mistralai/mistral-large-4-1t-a52b",

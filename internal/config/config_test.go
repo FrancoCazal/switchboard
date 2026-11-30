@@ -53,7 +53,7 @@ func TestAValidFileLoadsWithItsDefaults(t *testing.T) {
 
 func TestEveryProblemIsReportedTogether(t *testing.T) {
 	broken := strings.NewReplacer(
-		`"fast": {"candidates"`, `"fast": {"private": true, "candidates"`,
+		`"fast": {"candidates"`, `"fast": {"private": true, "task": "triage", "candidates"`,
 		`"nvidia/mistralai/mistral-large-4-1t-a52b"]`, `"nvidia/llama-3.3-70b-instruct"]`,
 		`"listen": "127.0.0.1:4350"`, `"listen": "0.0.0.0:4350"`,
 	).Replace(valid)
@@ -67,6 +67,7 @@ func TestEveryProblemIsReportedTogether(t *testing.T) {
 		`profiles.fast is private, but "gemini/gemini-3.8-flash" may train on the data`,
 		`the environment variable NVIDIA_API_KEY is not set`,
 		`clients: none configured, so anyone could call`,
+		`profiles.fast.task: set scores_file, where its scores are`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
@@ -100,7 +101,7 @@ func TestRoutesKeepSlashesAndColonsInTheModel(t *testing.T) {
 
 func TestTheContainerSetsWhereItListens(t *testing.T) {
 	keys := map[string]string{"NVIDIA_API_KEY": "n", "GEMINI_API_KEY": "g"}
-	inContainer := map[string]string{"SWITCHBOARD_LISTEN": "0.0.0.0:4350", "SWITCHBOARD_USAGE_DIR": "/data"}
+	inContainer := map[string]string{"SWITCHBOARD_LISTEN": "0.0.0.0:4350", "SWITCHBOARD_USAGE_DIR": "/data", "SWITCHBOARD_SCORES_FILE": "/evals/scores.json"}
 	for k, v := range keys {
 		inContainer[k] = v
 	}
@@ -112,13 +113,13 @@ func TestTheContainerSetsWhereItListens(t *testing.T) {
 	}
 
 	withClient := strings.Replace(valid, `"listen": "127.0.0.1:4350",`,
-		`"listen": "127.0.0.1:4350", "usage_dir": "here", "clients": [{"name": "a", "key_sha256": "`+strings.Repeat("0", 64)+`"}],`, 1)
+		`"listen": "127.0.0.1:4350", "usage_dir": "here", "scores_file": "scores.json", "clients": [{"name": "a", "key_sha256": "`+strings.Repeat("0", 64)+`"}],`, 1)
 	cfg, err := Parse([]byte(withClient), env(inContainer), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != "0.0.0.0:4350" || cfg.UsageDir != "/data" {
-		t.Fatalf("the environment should win over the file: listen %q, usage_dir %q", cfg.Listen, cfg.UsageDir)
+	if cfg.Listen != "0.0.0.0:4350" || cfg.UsageDir != "/data" || cfg.ScoresFile != "/evals/scores.json" {
+		t.Fatalf("the environment should win over the file: listen %q, usage_dir %q, scores_file %q", cfg.Listen, cfg.UsageDir, cfg.ScoresFile)
 	}
 
 	// Outside a container, the file decides.
@@ -126,7 +127,7 @@ func TestTheContainerSetsWhereItListens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Listen != "127.0.0.1:4350" || cfg.UsageDir != "here" {
-		t.Fatalf("without the variables the file should decide: listen %q, usage_dir %q", cfg.Listen, cfg.UsageDir)
+	if cfg.Listen != "127.0.0.1:4350" || cfg.UsageDir != "here" || cfg.ScoresFile != "scores.json" {
+		t.Fatalf("without the variables the file should decide: listen %q, usage_dir %q, scores_file %q", cfg.Listen, cfg.UsageDir, cfg.ScoresFile)
 	}
 }

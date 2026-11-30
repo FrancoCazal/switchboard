@@ -46,6 +46,7 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 |---|---|---|---|
 | `listen` | top | `127.0.0.1:4350` | Address to listen on; `SWITCHBOARD_LISTEN` overrides it |
 | `usage_dir` | top | `data` | Folder for the daily usage files; `SWITCHBOARD_USAGE_DIR` overrides it |
+| `scores_file` | top | none | The file `switchboard eval` writes, and profiles with a `task` are ordered from; `SWITCHBOARD_SCORES_FILE` overrides it |
 | `default_profile` | top | | The profile for an empty `model` or `auto` |
 | `first_byte_timeout_seconds` | top | `30` | Wait for a route's first byte; during a stream, the longest silence |
 | `request_timeout_seconds` | top | `120` | A whole non-streamed answer |
@@ -61,6 +62,7 @@ may train on the data. Its limits are the published free-tier figures as of Nove
 | `tools`, `vision` | model | `false` | What the model takes; requests that need it skip models without it |
 | `json_schema` | model | `false` | The model takes a JSON schema in `response_format`. Without it, switchboard puts the schema in the instructions and checks the answer; a stream with a schema skips the model |
 | `candidates`, `private` | profile | | Routes as `provider/model`, best first; never a provider that trains |
+| `task` | profile | none | Order the routes by their scores for this task, from `scores_file`; the written order breaks ties |
 
 Then check it, and ask each provider whether it still has the models you listed:
 
@@ -85,6 +87,31 @@ curl -s http://127.0.0.1:4350/v1/chat/completions -H 'Content-Type: application/
 
 `X-Switchboard-Route` says which route answered and `X-Switchboard-Attempts` how many it took.
 `./switchboard usage -since today` sums the day per route.
+
+## Evaluations
+
+A profile with a `task`, like the example's `private`, is ordered by the scores in
+`scores_file`. The repository carries the scores measured for mailroom's triage in
+[`evals/scores.json`](../evals/scores.json). To measure your own routes:
+
+```bash
+./switchboard eval -set evals/mailroom-triage.json
+```
+
+It runs the set against every route of the profiles with the set's task, prints each route's
+score with its misses, and writes the scores. Restart `serve` to pick up the new order;
+`./switchboard check` shows it.
+
+| Flag | Default | What it does |
+|---|---|---|
+| `-routes` | the profiles with the set's task | Routes or profiles to run, separated by commas |
+| `-concurrency` | `4` | Cases in flight at once on each route |
+| `-first-byte` | `first_byte_timeout_seconds` | The wait for a route's first byte; a slow model needs more than serving allows |
+| `-wait` | `10m` | The longest one case waits for a route's limits |
+| `-write` | `true` | `-write=false` prints the scores without writing them |
+
+The run spends the routes' quota and is counted against it like any request, with `eval` as
+the client in the usage log. A set's format is in [`evals/README.md`](../evals/README.md).
 
 ## Keys for clients
 
@@ -112,7 +139,9 @@ docker compose run --rm switchboard usage -since today
 ```
 
 The port is published on `127.0.0.1` only. The usage log lives in the `usage` volume, so it
-survives rebuilds.
+survives rebuilds. `./evals` is mounted read-only at `/evals`, where the image looks for
+`scores.json`: run `switchboard eval` from a checkout, then restart the container to pick up
+the new order.
 
 ## Using it
 
@@ -147,5 +176,8 @@ the schema twice.
 | Attempts with outcome `invalid` | The answer did not fit the request's JSON schema | The `detail` names the fields; the `X-Switchboard-Schema` of a good answer says whether the provider or the instructions held the model to it |
 | A route keeps getting 429s while switchboard thinks it is available | The configured limits are higher than the account's, or the day zone is wrong | Lower `rpm`/`rpd`; check `day_resets_in` |
 | `check -online` shows `NOT LISTED` | The provider dropped or renamed the model | Replace it in the provider's models and the profiles |
+| `profiles.X.task: set scores_file` | A profile names a task with nowhere to read its scores | Set `scores_file`, or remove `task` |
+| `eval` ends with `Not written, since they answered no case` | Those routes failed, timed out or stayed at their limits for every case | The misses list why; a slow model may need a longer `-first-byte` |
+| The profile's order did not change after `eval` | Profiles are ordered at startup | Restart `serve` |
 | From Docker, "the response ended prematurely" or a reset connection, and `usage` shows no attempts | switchboard listens on `127.0.0.1` inside the container, out of the published port's reach; images built before the `SWITCHBOARD_LISTEN` default did | `git pull` and `docker compose up -d --build` |
 | The container exits at start with `clients: none configured` | It listens on `0.0.0.0` without client keys | `docker compose run --rm switchboard key <name>` and add the entry |

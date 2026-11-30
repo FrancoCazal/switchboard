@@ -33,7 +33,8 @@ request ─▶ profile or route ─▶ for each route, in order:
 ```
 
 - **Profiles** are ordered lists of routes, `provider/model`, best first. A request names a
-  profile, or one route to skip the choice.
+  profile, or one route to skip the choice. A profile with a `task` is ordered by the scores
+  `switchboard eval` measured for that task.
 - **Limits** are tracked per route: requests and tokens per minute and per day, in the
   provider's own day. Tokens are reserved when a request is sent, so requests in flight count.
   A 429 pauses the route for its `Retry-After`; repeated failures open a breaker.
@@ -74,6 +75,7 @@ are in [the setup guide](docs/setup.md).
 |---|---|
 | `switchboard serve` | The gateway: `/v1/chat/completions`, `/v1/models`, `/metrics`, `/healthz` |
 | `switchboard check [-online]` | Checks the configuration and prints the profiles; `-online` asks each provider for its current models |
+| `switchboard eval -set <file> [-routes a,b]` | Runs an evaluation set against routes and writes each route's score for the set's task |
 | `switchboard key <name>` | A new client key, and the hash that goes in the configuration |
 | `switchboard usage [-since 24h\|today\|month]` | Attempts, outcomes, tokens and latency per route, from the usage log |
 
@@ -97,6 +99,8 @@ are in [the setup guide](docs/setup.md).
   from Groq with four requests in flight ([0009](docs/decisions/0009-tokens-reserved-when-sent.md)).
 - **A JSON schema adapted to each route,** and every answer checked against it, so clients stop
   carrying the schema in their own prompts ([0010](docs/decisions/0010-the-schema-adapted-to-each-route.md)).
+- **Profiles ordered by scores from evaluations,** run through the same gateway that serves, so
+  the next model is measured the way the last one was ([0011](docs/decisions/0011-scores-from-evaluations.md)).
 
 ## Tests
 
@@ -113,8 +117,11 @@ requests on a route with tokens for three, the fourth handed over before the pro
 routes passed over for tools, context and privacy; a JSON schema moved into the instructions of
 a route without structured outputs, the object taken out of a code fence, and an answer that
 does not fit handed over without opening the breaker; a client error returned as it is; the 429
-and 503 a client gets when no route answers; keys; and the metrics. Mutating each of those rules
-makes a test fail.
+and 503 a client gets when no route answers; keys; and the metrics. An evaluation set runs
+against two stand-in routes, one that sorts its emails right and one that files everything as
+urgent, and `check` shows the profile ordered by the scores it wrote; a route that fails keeps
+being asked, since its failures are part of its score. Mutating each of those rules makes a
+test fail.
 
 ## Documentation
 
@@ -126,11 +133,7 @@ makes a test fail.
 
 ## What is not done
 
-- **Quality per route, computed by switchboard.** `private` is ordered by hand from one
-  evaluation run against each route; in 0.2 switchboard runs the evaluations and orders the
-  profiles itself.
-- **Quality per task.** 0.1 orders routes by hand. Scores from evaluations come in 0.2, with
-  catalog sync and JSON output adapted to each route.
+- **Catalog sync and limits learned from headers,** the rest of 0.2 ([roadmap](docs/roadmap.md)).
 - **One instance.** Limits live in one process and its log.
 - **Chat completions only.**
 

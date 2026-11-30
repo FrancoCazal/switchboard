@@ -53,6 +53,9 @@ type Profile struct {
 	Candidates []string `json:"candidates"`
 	// Never route to a provider that may train on the data.
 	Private bool `json:"private"`
+	// The task whose scores order the candidates, best first. Without scores
+	// for it, the candidates keep the order they are written in.
+	Task string `json:"task"`
 
 	Routes []Route `json:"-"`
 }
@@ -65,8 +68,10 @@ type Client struct {
 
 // Config is the whole file.
 type Config struct {
-	Listen         string `json:"listen"`
-	UsageDir       string `json:"usage_dir"`
+	Listen   string `json:"listen"`
+	UsageDir string `json:"usage_dir"`
+	// The scores `switchboard eval` writes, which order profiles with a task.
+	ScoresFile     string `json:"scores_file"`
 	DefaultProfile string `json:"default_profile"`
 
 	// How long to wait for a provider's first byte before trying the next
@@ -175,6 +180,9 @@ func Parse(raw []byte, getenv func(string) string, requireKeys bool) (*Config, e
 	if dir := getenv("SWITCHBOARD_USAGE_DIR"); dir != "" {
 		cfg.UsageDir = dir
 	}
+	if file := getenv("SWITCHBOARD_SCORES_FILE"); file != "" {
+		cfg.ScoresFile = file
+	}
 	defaults(&cfg)
 
 	var problems Problems
@@ -246,6 +254,9 @@ func Parse(raw []byte, getenv func(string) string, requireKeys bool) (*Config, e
 				add("profiles.%s is private, but %q may train on the data", name, candidate)
 			}
 			profile.Routes = append(profile.Routes, route)
+		}
+		if profile.Task != "" && cfg.ScoresFile == "" {
+			add("profiles.%s.task: set scores_file, where its scores are", name)
 		}
 	}
 	if _, ok := cfg.Profiles[cfg.DefaultProfile]; !ok {

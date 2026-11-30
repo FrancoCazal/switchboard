@@ -3,6 +3,7 @@
 //
 //	switchboard serve [-config switchboard.json]
 //	switchboard check [-config switchboard.json] [-online]
+//	switchboard eval -set evals/mailroom-triage.json [-routes private]
 //	switchboard key <client name>
 //	switchboard usage [-config switchboard.json] [-since 24h|today|month]
 package main
@@ -29,6 +30,7 @@ import (
 	_ "time/tzdata" // providers' day zones work in a container without zone files
 
 	"github.com/FrancoCazal/switchboard/internal/config"
+	"github.com/FrancoCazal/switchboard/internal/eval"
 	"github.com/FrancoCazal/switchboard/internal/gateway"
 	"github.com/FrancoCazal/switchboard/internal/usage"
 )
@@ -57,13 +59,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return serve(args, stderr)
 	case "check":
 		return check(args, stdout)
+	case "eval":
+		return evaluate(args, stdout, stderr)
 	case "key":
 		return key(args, stdout)
 	case "usage":
 		return report(args, stdout)
 	default:
-		return fmt.Errorf("unknown command %q; use serve, check, key or usage", command)
+		return fmt.Errorf("unknown command %q; use serve, check, eval, key or usage", command)
 	}
+}
+
+// loadScores reads the scores file and orders the profiles that name a task.
+func loadScores(cfg *config.Config) (*eval.Scores, error) {
+	scores, err := eval.LoadScores(cfg.ScoresFile)
+	if err != nil {
+		return nil, fmt.Errorf("reading the scores: %w", err)
+	}
+	scores.Apply(cfg)
+	return scores, nil
 }
 
 func serve(args []string, stderr io.Writer) error {
@@ -77,6 +91,21 @@ func serve(args []string, stderr io.Writer) error {
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	scores, err := loadScores(cfg)
+	if err != nil {
+		return err
+	}
+	for _, name := range sortedProfiles(cfg) {
+		if p := cfg.Profiles[name]; p.Task != "" {
+			scored := 0
+			for _, route := range p.Routes {
+				if _, ok := scores.Score(p.Task, route.String()); ok {
+					scored++
+				}
+			}
+			logger.Info("profile order", "profile", name, "task", p.Task, "routes", routeNames(p.Routes), "scored", scored)
+		}
+	}
 
 	tracker := gateway.NewTracker(cfg, nil)
 	seeded, err := gateway.Rehydrate(tracker, cfg.UsageDir, time.Now())
@@ -130,23 +159,37 @@ func check(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s is valid. Default profile: %s.\n\n", *path, cfg.DefaultProfile)
-	names := make([]string, 0, len(cfg.Profiles))
-	for name := range cfg.Profiles {
-		names = append(names, name)
+	scores, err := loadScores(cfg)
+	if err != nil {
+		return err
 	}
-	sort.Strings(names)
-	for _, name := range names {
+	fmt.Fprintf(stdout, "%s is valid. Default profile: %s.\n\n", *path, cfg.DefaultProfile)
+	for _, name := range sortedProfiles(cfg) {
 		p := cfg.Profiles[name]
-		private := ""
+		var notes []string
 		if p.Private {
-			private = " (private)"
+			notes = append(notes, "private")
 		}
-		fmt.Fprintf(stdout, "%s%s\n", name, private)
+		if p.Task != "" {
+			notes = append(notes, "ordered by its "+p.Task+" scores")
+		}
+		note := ""
+		if len(notes) > 0 {
+			note = " (" + strings.Join(notes, ", ") + ")"
+		}
+		fmt.Fprintf(stdout, "%s%s\n", name, note)
 		for i, route := range p.Routes {
 			m := cfg.ModelOf(route)
-			fmt.Fprintf(stdout, "  %d. %-52s rpm %-5s rpd %-6s tools %-5v schema %v\n",
-				i+1, route.String(), limit(m.RPM), limit(m.RPD), m.Tools, m.JSONSchema)
+			score := ""
+			if p.Task != "" {
+				score = "score -"
+				if s, ok := scores.Score(p.Task, route.String()); ok {
+					score = fmt.Sprintf("score %.1f%%", s*100)
+				}
+			}
+			line := fmt.Sprintf("  %d. %-52s rpm %-5s rpd %-6s tools %-5v schema %-5v %s",
+				i+1, route.String(), limit(m.RPM), limit(m.RPD), m.Tools, m.JSONSchema, score)
+			fmt.Fprintln(stdout, strings.TrimRight(line, " "))
 		}
 	}
 	var missing []string

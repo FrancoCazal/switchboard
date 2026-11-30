@@ -44,6 +44,24 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
   each to `cerebras/qwen-3.8-27b`, `groq/openai/gpt-oss-120b` and `cerebras/gpt-oss-120b`, none
   marked `json_schema`: all three answered in JSON mode and passed the check, in 1.2 s, 0.6 s
   and 0.5 s.
+- **Scores from evaluations,** the same day: `switchboard eval` ran mailroom's set against the
+  three `private` routes at once, through the gateway, with 300 seconds for a first byte
+  ([0011](decisions/0011-scores-from-evaluations.md)). The set in the repository gives the 18
+  emails mailroom has in Spanish in English, translated:
+
+  | Route | Score | Task or not | Category | Priority in range | No answer | 30 emails in |
+  |---|---|---|---|---|---|---|
+  | `cerebras/qwen-3.8-27b` | 97.7% | 96.7% | 96.7% | 100% | 0 | 6 s |
+  | `groq/openai/gpt-oss-120b` | 89.8% | 90.0% | 93.3% | 78.9% | 0 | 184 s |
+  | `nvidia/mistralai/mistral-large-4-1t-a52b` | 79.0% | 76.7% | 73.3% | 100% | 7 | 1,524 s |
+
+  `serve` and `check` now order `private` from [`evals/scores.json`](../evals/scores.json):
+  Cerebras, Groq, NVIDIA, where the hand order had NVIDIA second. NVIDIA left seven emails
+  without an answer in 300 seconds, which count as failed; of the 23 it answered, it got all 23
+  right on task or not and 22 on category, so its place comes from its speed more than its
+  answers. A run earlier that day on mailroom's original emails gave Qwen 97.7%, Mistral Large
+  4 88.1% with three emails unanswered, and gpt-oss-120b 86.4%. Thirty emails is a small set:
+  each check is worth about 1.1 points, and an email has two to four.
 
 ## To check
 
@@ -56,9 +74,6 @@ Cerebras, Groq and NVIDIA, and mailroom's 30-email evaluation through the `priva
 
 ## 0.2: quality per task
 
-- **Scores from evaluations.** A command that runs an evaluation set against every route and
-  writes a score per route and task. Profiles order their routes by score instead of by hand.
-  mailroom's 30 emails are the first set.
 - **Catalog sync.** `check -online` on a schedule while serving: a model that leaves its
   provider's list leaves the routes, with a log line and a metric.
 - **Limits learned from headers.** Use the rate-limit headers providers send, where they send

@@ -15,3 +15,4 @@ costs. Each starts with a one-line summary.
 | [0008](0008-keys-stored-as-hashes.md) | Client keys stored as hashes; anonymous only on loopback |
 | [0009](0009-tokens-reserved-when-sent.md) | Tokens reserved when a request is sent |
 | [0010](0010-the-schema-adapted-to-each-route.md) | A JSON schema adapted to each route, and every answer checked |
+| [0011](0011-scores-from-evaluations.md) | Profiles ordered by scores from evaluations |

@@ -8,6 +8,8 @@ services:
       # file says. List at least one client: switchboard refuses anonymous
       # callers off loopback.
       - ./switchboard.json:/etc/switchboard/switchboard.json:ro
+      # The scores that order profiles with a task, written by `switchboard eval`.
+      - ./evals:/evals:ro
       - usage:/data
     ports:
       - "127.0.0.1:4350:4350"
